@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Personal Windows 11 desktop app for saving and launching task workspaces locally.",
-  "main": "dist-electron/main.js",
+  "main": "dist-electron/electron/main.js",
   "scripts": {
     "postinstall": "node scripts/ensure-electron-binary.mjs",
     "dev:renderer": "vite",

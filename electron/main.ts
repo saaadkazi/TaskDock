@@ -33,7 +33,7 @@ function createMainWindow(): BrowserWindow {
   if (devServerUrl) {
     void win.loadURL(devServerUrl);
   } else {
-    void win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    void win.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
   }
 
   if (process.env.TASKDOCK_SMOKE_TEST === '1') {
