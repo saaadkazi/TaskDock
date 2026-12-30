@@ -1,25 +1,359 @@
-export function AccountsView() {
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { AccountSummary, AccountsApi } from '../../shared/accountsApi';
+import type { AccountReference } from '../../shared/types';
+import { validateAccountInput } from '../../shared/validation';
+
+interface AccountsViewProps {
+  accountsApi?: AccountsApi;
+}
+
+interface DeletionBlockNotice {
+  accountLabel: string;
+  message: string;
+  references: AccountReference[];
+}
+
+export function AccountsView({ accountsApi }: AccountsViewProps) {
+  const api = accountsApi ?? window.taskDock?.accounts;
+
+  const [accounts, setAccounts] = useState<AccountSummary[]>([]);
+  const [loading, setLoading] = useState<boolean>(Boolean(api));
+  const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [labelInput, setLabelInput] = useState<string>('');
+  const [profileInput, setProfileInput] = useState<string>('');
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [deletionBlock, setDeletionBlock] = useState<DeletionBlockNotice | null>(null);
+
+  const loadAccounts = useCallback(async () => {
+    if (!api) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+    const result = await api.list();
+    if (result.ok) {
+      setAccounts(result.value);
+    } else {
+      setLoadError(result.error);
+    }
+    setLoading(false);
+  }, [api]);
+
+  useEffect(() => {
+    void loadAccounts();
+  }, [loadAccounts]);
+
+  const openAddForm = () => {
+    setEditingAccountId(null);
+    setLabelInput('');
+    setProfileInput('');
+    setFormError(null);
+    setSuccessMessage(null);
+    setDeletionBlock(null);
+    setIsFormOpen(true);
+  };
+
+  const openEditForm = (account: AccountSummary) => {
+    setEditingAccountId(account.id);
+    setLabelInput(account.label);
+    setProfileInput(account.chromeProfileDirectory);
+    setFormError(null);
+    setSuccessMessage(null);
+    setDeletionBlock(null);
+    setIsFormOpen(true);
+  };
+
+  const closeForm = () => {
+    setIsFormOpen(false);
+    setEditingAccountId(null);
+    setLabelInput('');
+    setProfileInput('');
+    setFormError(null);
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFormError(null);
+    setSuccessMessage(null);
+    setDeletionBlock(null);
+
+    const validation = validateAccountInput({
+      label: labelInput,
+      chromeProfileDirectory: profileInput
+    });
+    if (!validation.ok) {
+      setFormError(validation.error);
+      return;
+    }
+
+    if (!api) {
+      setFormError('Local desktop storage is unavailable in this environment.');
+      return;
+    }
+
+    setSubmitting(true);
+    const result = editingAccountId
+      ? await api.update(editingAccountId, validation.value)
+      : await api.add(validation.value);
+    setSubmitting(false);
+
+    if (!result.ok) {
+      setFormError(result.error);
+      return;
+    }
+
+    const actionWord = editingAccountId ? 'Updated' : 'Added';
+    closeForm();
+    setSuccessMessage(
+      `${actionWord} "${result.value.label}" mapped to Chrome profile "${result.value.chromeProfileDirectory}".`
+    );
+    await loadAccounts();
+  };
+
+  const handleDelete = async (account: AccountSummary) => {
+    setFormError(null);
+    setSuccessMessage(null);
+    setDeletionBlock(null);
+
+    if (!api) {
+      setLoadError('Local desktop storage is unavailable in this environment.');
+      return;
+    }
+
+    const result = await api.delete(account.id);
+    if (!result.ok) {
+      setDeletionBlock({
+        accountLabel: account.label,
+        message: result.error,
+        references: result.references
+      });
+      return;
+    }
+
+    if (editingAccountId === account.id) {
+      closeForm();
+    }
+    setSuccessMessage(`Removed account "${account.label}".`);
+    await loadAccounts();
+  };
+
   return (
     <section aria-labelledby="accounts-heading" className="main-content">
-      <header className="view-header">
-        <h1 id="accounts-heading" className="view-title">
-          Account Setup
-        </h1>
-        <p className="view-description">
-          Map your account labels to existing Google Chrome profiles so saved browser links open in
-          the right profile&apos;s existing session.
-        </p>
-      </header>
-
-      <div className="view-body">
-        <div className="empty-state-card" role="status">
-          <span className="empty-state-badge">0 accounts</span>
-          <h2 className="empty-state-title">No accounts configured</h2>
-          <p className="empty-state-text">
-            TaskDock starts with no pre-populated accounts and never stores passwords. Your
-            configured account-to-Chrome-profile mappings will appear here.
+      <header className="view-header view-header-row">
+        <div>
+          <h1 id="accounts-heading" className="view-title">
+            Account Setup
+          </h1>
+          <p className="view-description">
+            Map your Gmail address or account label to an existing Google Chrome profile so saved
+            browser links open in that profile&apos;s existing session.
           </p>
         </div>
+
+        {!isFormOpen && (
+          <button type="button" className="btn btn-primary" onClick={openAddForm}>
+            Add Account
+          </button>
+        )}
+      </header>
+
+      <div className="view-body view-body-stack">
+        <div className="info-card">
+          <h2 className="info-card-title">Manual Chrome profile mapping</h2>
+          <p className="info-card-text">
+            Enter your Gmail address or preferred account label, then enter the existing Chrome
+            profile folder name (such as <code>Default</code> or <code>Profile 1</code>). To find a
+            profile folder name in Chrome, open <code>chrome://version</code> in that profile window
+            and copy the last folder name shown in <strong>Profile Path</strong>. TaskDock uses
+            Chrome&apos;s existing login session and never asks for or stores passwords.
+          </p>
+        </div>
+
+        {loadError && (
+          <div className="notice-banner" role="alert">
+            <div className="notice-banner-content">
+              <strong className="notice-banner-title">Unable to load saved accounts</strong>
+              <p className="notice-banner-text">{loadError}</p>
+            </div>
+          </div>
+        )}
+
+        {successMessage && (
+          <div className="success-banner" role="status">
+            <span>{successMessage}</span>
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => setSuccessMessage(null)}
+              aria-label="Dismiss confirmation"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {deletionBlock && (
+          <div className="notice-banner" role="alert">
+            <div className="notice-banner-content">
+              <strong className="notice-banner-title">
+                Cannot delete &ldquo;{deletionBlock.accountLabel}&rdquo;
+              </strong>
+              <p className="notice-banner-text">{deletionBlock.message}</p>
+              {deletionBlock.references.length > 0 && (
+                <ul className="reference-list">
+                  {deletionBlock.references.map((ref) => (
+                    <li key={`${ref.workspaceId}-${ref.resourceId}`}>
+                      <strong>{ref.workspaceName}</strong> —{' '}
+                      {ref.label ? `${ref.label} (${ref.url})` : ref.url}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => setDeletionBlock(null)}
+              aria-label="Dismiss deletion notice"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {isFormOpen && (
+          <form className="panel-card form-card" onSubmit={handleSubmit} noValidate>
+            <h2 className="panel-card-title">
+              {editingAccountId ? 'Edit Account Mapping' : 'Add Account Mapping'}
+            </h2>
+
+            {formError && (
+              <div className="notice-banner notice-banner-compact" role="alert">
+                <p className="notice-banner-text">{formError}</p>
+              </div>
+            )}
+
+            <div className="form-field">
+              <label htmlFor="account-label" className="form-label">
+                Gmail address or account label
+              </label>
+              <input
+                id="account-label"
+                name="label"
+                type="text"
+                className="form-input"
+                value={labelInput}
+                onChange={(e) => setLabelInput(e.target.value)}
+                placeholder="Enter your Gmail address or account label"
+                autoComplete="off"
+                required
+              />
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="chrome-profile-dir" className="form-label">
+                Chrome profile directory
+              </label>
+              <input
+                id="chrome-profile-dir"
+                name="chromeProfileDirectory"
+                type="text"
+                className="form-input"
+                value={profileInput}
+                onChange={(e) => setProfileInput(e.target.value)}
+                placeholder="e.g., Default or Profile 1"
+                autoComplete="off"
+                required
+              />
+              <span className="form-hint">
+                Enter the exact existing Chrome profile folder name manually.
+              </span>
+            </div>
+
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting
+                  ? 'Saving...'
+                  : editingAccountId
+                    ? 'Save Changes'
+                    : 'Save Account'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={closeForm}
+                disabled={submitting}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {loading ? (
+          <div className="empty-state-card" role="status">
+            <p className="empty-state-text">Loading saved accounts...</p>
+          </div>
+        ) : accounts.length === 0 ? (
+          <div className="empty-state-card" role="status">
+            <span className="empty-state-badge">0 accounts</span>
+            <h2 className="empty-state-title">No accounts configured</h2>
+            <p className="empty-state-text">
+              TaskDock starts with no pre-populated accounts and never stores passwords. Add your
+              first account mapping to associate browser links with an existing Chrome profile.
+            </p>
+          </div>
+        ) : (
+          <div className="list-section">
+            <div className="list-section-header">
+              <h2 className="list-section-title">Saved Accounts</h2>
+              <span className="empty-state-badge">
+                {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
+              </span>
+            </div>
+
+            <ul className="account-list">
+              {accounts.map((account) => (
+                <li key={account.id} className="panel-card account-row">
+                  <div className="account-row-main">
+                    <div className="account-row-label">{account.label}</div>
+                    <div className="account-row-meta">
+                      <span className="meta-pill">
+                        Chrome profile: <code>{account.chromeProfileDirectory}</code>
+                      </span>
+                      <span className="meta-pill">
+                        {account.linkedUrlCount}{' '}
+                        {account.linkedUrlCount === 1 ? 'linked URL' : 'linked URLs'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="account-row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => openEditForm(account)}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void handleDelete(account)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     </section>
   );
