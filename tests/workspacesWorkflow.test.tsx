@@ -220,7 +220,7 @@ describe('Phase 5 Workspace & Local Resource Management Workflow', () => {
     expect(fs.existsSync(diskTargets.desktopLnk)).toBe(true);
   });
 
-  it('rejects non-.exe/.lnk desktop app paths and keeps Phase 6+ features out of Phase 5', async () => {
+  it('rejects non-.exe/.lnk desktop app paths and keeps Phase 7+ features out of earlier phases', async () => {
     const user = userEvent.setup();
     const { store } = createIsolatedEnv();
     const ws = store.createWorkspace('Validation Check');
@@ -238,9 +238,9 @@ describe('Phase 5 Workspace & Local Resource Management Workflow', () => {
       await screen.findByRole('heading', { level: 2, name: 'Validation Check' })
     ).toBeInTheDocument();
 
-    // No Phase 6+ browser links, Word template, or Open All / Open Selected launch buttons yet
+    // No Phase 7+ Word template or Open All / Open Selected launch buttons yet
     expect(screen.queryByRole('button', { name: /open all|open selected/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /add browser link|word template/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /word template/i })).toBeNull();
 
     // Attempt to save unsupported desktop app extension (.bat)
     await user.click(screen.getByRole('button', { name: 'Add Desktop App (.exe / .lnk)' }));

@@ -45,7 +45,11 @@ export function App() {
       </aside>
 
       <main className="main-content">
-        {activeView === 'workspaces' ? <WorkspacesView /> : <AccountsView />}
+        {activeView === 'workspaces' ? (
+          <WorkspacesView onNavigateToAccounts={() => setActiveView('accounts')} />
+        ) : (
+          <AccountsView />
+        )}
       </main>
     </div>
   );

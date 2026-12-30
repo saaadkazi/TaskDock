@@ -618,6 +618,13 @@ body,
   margin-bottom: 14px;
 }
 
+.resource-toolbar-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
 .resource-add-buttons {
   display: flex;
   flex-wrap: wrap;

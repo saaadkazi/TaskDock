@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { AccountSummary, AccountsApi } from '../../shared/accountsApi';
 import type { WorkspacesApi } from '../../shared/workspacesApi';
 import type {
   AntigravityFolderResource,
+  BrowserLinkResource,
   DesktopAppResource,
   LocalFileResource,
   PlainFolderResource,
-  Workspace
+  Workspace,
+  WorkspaceResourceInput
 } from '../../shared/types';
-import { validateResourceInput, validateWorkspaceName } from '../../shared/validation';
+import { isBrowserLink, validateResourceInput, validateWorkspaceName } from '../../shared/validation';
+import { BrowserLinksSection } from '../components/BrowserLinksSection';
 
 type LocalResource =
   | PlainFolderResource
@@ -19,6 +23,8 @@ type LocalResourceType = LocalResource['type'];
 
 interface WorkspacesViewProps {
   workspacesApi?: WorkspacesApi;
+  accountsApi?: AccountsApi;
+  onNavigateToAccounts?: () => void;
 }
 
 interface ResourceMeta {
@@ -76,10 +82,17 @@ function isLocalResource(resource: Workspace['resources'][number]): resource is 
   );
 }
 
-export function WorkspacesView({ workspacesApi }: WorkspacesViewProps) {
+export function WorkspacesView({
+  workspacesApi,
+  accountsApi,
+  onNavigateToAccounts
+}: WorkspacesViewProps) {
   const api = workspacesApi ?? window.taskDock?.workspaces;
+  const resolvedAccountsApi = accountsApi ?? window.taskDock?.accounts;
 
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [accounts, setAccounts] = useState<AccountSummary[]>([]);
+  const [accountsLoaded, setAccountsLoaded] = useState<boolean>(!resolvedAccountsApi);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(api));
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -132,15 +145,32 @@ export function WorkspacesView({ workspacesApi }: WorkspacesViewProps) {
     [api]
   );
 
+  const loadAccounts = useCallback(async () => {
+    if (!resolvedAccountsApi) {
+      setAccountsLoaded(true);
+      return;
+    }
+    const result = await resolvedAccountsApi.list();
+    if (result.ok) {
+      setAccounts(result.value);
+    }
+    setAccountsLoaded(true);
+  }, [resolvedAccountsApi]);
+
   useEffect(() => {
     void loadWorkspaces();
-  }, [loadWorkspaces]);
+    void loadAccounts();
+  }, [loadWorkspaces, loadAccounts]);
 
   const selectedWorkspace =
     workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null;
 
   const localResources: LocalResource[] = selectedWorkspace
     ? selectedWorkspace.resources.filter(isLocalResource)
+    : [];
+
+  const browserLinks: BrowserLinkResource[] = selectedWorkspace
+    ? selectedWorkspace.resources.filter(isBrowserLink)
     : [];
 
   const resetEditorSubforms = () => {
@@ -376,6 +406,58 @@ export function WorkspacesView({ workspacesApi }: WorkspacesViewProps) {
     await loadWorkspaces(selectedWorkspace.id);
   };
 
+  const handleAddBrowserLink = async (
+    input: WorkspaceResourceInput
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!selectedWorkspace || !api) {
+      return { ok: false, error: 'Local desktop storage is unavailable in this environment.' };
+    }
+    setStatusMessage(null);
+    const result = await api.addResource(selectedWorkspace.id, input);
+    if (!result.ok) {
+      return result;
+    }
+    setStatusMessage(`Added browser link to "${selectedWorkspace.name}".`);
+    await loadWorkspaces(selectedWorkspace.id);
+    await loadAccounts();
+    return { ok: true };
+  };
+
+  const handleUpdateBrowserLink = async (
+    resourceId: string,
+    input: WorkspaceResourceInput
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!selectedWorkspace || !api) {
+      return { ok: false, error: 'Local desktop storage is unavailable in this environment.' };
+    }
+    setStatusMessage(null);
+    const result = await api.updateResource(selectedWorkspace.id, resourceId, input);
+    if (!result.ok) {
+      return result;
+    }
+    setStatusMessage(`Updated browser link in "${selectedWorkspace.name}".`);
+    await loadWorkspaces(selectedWorkspace.id);
+    await loadAccounts();
+    return { ok: true };
+  };
+
+  const handleRemoveBrowserLink = async (resource: BrowserLinkResource) => {
+    if (!selectedWorkspace || !api) return;
+    setActionError(null);
+    setStatusMessage(null);
+
+    const result = await api.removeResource(selectedWorkspace.id, resource.id);
+    if (!result.ok) {
+      setActionError(result.error);
+      return;
+    }
+    setStatusMessage(
+      `Removed browser link "${resource.label ?? resource.url}" from "${selectedWorkspace.name}".`
+    );
+    await loadWorkspaces(selectedWorkspace.id);
+    await loadAccounts();
+  };
+
   return (
     <section aria-labelledby="workspaces-heading" className="main-content">
       <header className="view-header view-header-row">
@@ -385,7 +467,7 @@ export function WorkspacesView({ workspacesApi }: WorkspacesViewProps) {
           </h1>
           <p className="view-description">
             Create and organize workspaces with your local folders, Antigravity project folders,
-            local files, and existing desktop applications.
+            local files, desktop apps, and assigned browser links.
           </p>
         </div>
 
@@ -504,7 +586,7 @@ export function WorkspacesView({ workspacesApi }: WorkspacesViewProps) {
 
               <ul className="workspace-selector-list">
                 {workspaces.map((ws) => {
-                  const localCount = ws.resources.filter(isLocalResource).length;
+                  const totalCount = ws.resources.length;
                   const isSelected = ws.id === selectedWorkspace?.id;
                   return (
                     <li key={ws.id}>
@@ -516,7 +598,7 @@ export function WorkspacesView({ workspacesApi }: WorkspacesViewProps) {
                       >
                         <span className="workspace-selector-name">{ws.name}</span>
                         <span className="workspace-selector-count">
-                          {localCount} {localCount === 1 ? 'item' : 'items'}
+                          {totalCount} {totalCount === 1 ? 'item' : 'items'}
                         </span>
                       </button>
                     </li>
@@ -819,6 +901,18 @@ export function WorkspacesView({ workspacesApi }: WorkspacesViewProps) {
                     </ul>
                   )}
                 </div>
+
+                <BrowserLinksSection
+                  key={selectedWorkspace.id}
+                  workspaceName={selectedWorkspace.name}
+                  links={browserLinks}
+                  accounts={accounts}
+                  accountsLoaded={accountsLoaded}
+                  onAddLink={handleAddBrowserLink}
+                  onUpdateLink={handleUpdateBrowserLink}
+                  onRemoveLink={handleRemoveBrowserLink}
+                  onNavigateToAccounts={onNavigateToAccounts}
+                />
               </div>
             )}
           </div>
