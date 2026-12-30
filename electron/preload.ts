@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ACCOUNT_IPC_CHANNELS, AccountsApi } from '../shared/accountsApi';
-import type { AccountProfileInput } from '../shared/types';
+import type { WORKSPACE_IPC_CHANNELS, WorkspacesApi } from '../shared/workspacesApi';
+import type { AccountProfileInput, WorkspaceResourceInput } from '../shared/types';
 
 export interface TaskDockRuntimeInfo {
   appName: string;
@@ -12,12 +13,25 @@ export interface TaskDockRuntimeInfo {
 }
 
 // Keep channel literals inline so sandboxed preload requires only "electron" at runtime,
-// while TypeScript enforces exact agreement with shared/accountsApi.ts at compile time.
-const CHANNELS: typeof ACCOUNT_IPC_CHANNELS = {
+// while TypeScript enforces exact agreement with shared IPC channel definitions at compile time.
+const ACCOUNT_CHANNELS: typeof ACCOUNT_IPC_CHANNELS = {
   list: 'taskdock:accounts:list',
   add: 'taskdock:accounts:add',
   update: 'taskdock:accounts:update',
   delete: 'taskdock:accounts:delete'
+};
+
+const WORKSPACE_CHANNELS: typeof WORKSPACE_IPC_CHANNELS = {
+  list: 'taskdock:workspaces:list',
+  create: 'taskdock:workspaces:create',
+  rename: 'taskdock:workspaces:rename',
+  delete: 'taskdock:workspaces:delete',
+  addResource: 'taskdock:workspaces:addResource',
+  updateResource: 'taskdock:workspaces:updateResource',
+  removeResource: 'taskdock:workspaces:removeResource',
+  pickFolder: 'taskdock:dialog:pickFolder',
+  pickFile: 'taskdock:dialog:pickFile',
+  pickDesktopApp: 'taskdock:dialog:pickDesktopApp'
 };
 
 const runtimeInfo: TaskDockRuntimeInfo = {
@@ -30,14 +44,32 @@ const runtimeInfo: TaskDockRuntimeInfo = {
 };
 
 const accountsApi: AccountsApi = {
-  list: () => ipcRenderer.invoke(CHANNELS.list),
-  add: (input: AccountProfileInput) => ipcRenderer.invoke(CHANNELS.add, input),
+  list: () => ipcRenderer.invoke(ACCOUNT_CHANNELS.list),
+  add: (input: AccountProfileInput) => ipcRenderer.invoke(ACCOUNT_CHANNELS.add, input),
   update: (accountId: string, input: AccountProfileInput) =>
-    ipcRenderer.invoke(CHANNELS.update, accountId, input),
-  delete: (accountId: string) => ipcRenderer.invoke(CHANNELS.delete, accountId)
+    ipcRenderer.invoke(ACCOUNT_CHANNELS.update, accountId, input),
+  delete: (accountId: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.delete, accountId)
+};
+
+const workspacesApi: WorkspacesApi = {
+  list: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.list),
+  create: (name: string) => ipcRenderer.invoke(WORKSPACE_CHANNELS.create, name),
+  rename: (workspaceId: string, name: string) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.rename, workspaceId, name),
+  delete: (workspaceId: string) => ipcRenderer.invoke(WORKSPACE_CHANNELS.delete, workspaceId),
+  addResource: (workspaceId: string, input: WorkspaceResourceInput) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.addResource, workspaceId, input),
+  updateResource: (workspaceId: string, resourceId: string, input: WorkspaceResourceInput) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.updateResource, workspaceId, resourceId, input),
+  removeResource: (workspaceId: string, resourceId: string) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.removeResource, workspaceId, resourceId),
+  pickFolder: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickFolder),
+  pickFile: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickFile),
+  pickDesktopApp: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickDesktopApp)
 };
 
 contextBridge.exposeInMainWorld('taskDock', {
   getRuntimeInfo: (): TaskDockRuntimeInfo => runtimeInfo,
-  accounts: accountsApi
+  accounts: accountsApi,
+  workspaces: workspacesApi
 });

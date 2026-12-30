@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import type { AccountsApi } from '../shared/accountsApi';
+import type { WorkspacesApi } from '../shared/workspacesApi';
 
 export interface TaskDockRuntimeInfo {
   appName: string;
@@ -16,6 +17,7 @@ declare global {
     taskDock?: {
       getRuntimeInfo: () => TaskDockRuntimeInfo;
       accounts: AccountsApi;
+      workspaces: WorkspacesApi;
     };
   }
 }

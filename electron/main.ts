@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, nativeTheme } from 'electron';
 import path from 'node:path';
 import { registerAccountIpcHandlers } from './ipc/accountsIpc';
+import { registerWorkspaceIpcHandlers } from './ipc/workspacesIpc';
 import { ConfigStore } from './storage/configStore';
 
 let mainWindow: BrowserWindow | null = null;
@@ -86,6 +87,7 @@ if (!hasSingleInstanceLock) {
   void app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     registerAccountIpcHandlers(configStore);
+    registerWorkspaceIpcHandlers(configStore, () => mainWindow);
     mainWindow = createMainWindow();
 
     app.on('activate', () => {
