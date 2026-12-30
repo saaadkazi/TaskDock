@@ -1,20 +1,36 @@
 import { useState } from 'react';
+import type { AccountsApi } from '../shared/accountsApi';
+import type { LaunchApi } from '../shared/launchApi';
+import type { WorkspacesApi } from '../shared/workspacesApi';
+import taskDockLogo from './assets/taskdock-logo.svg';
 import { WorkspacesView } from './views/WorkspacesView';
 import { AccountsView } from './views/AccountsView';
 
 export type ShellView = 'workspaces' | 'accounts';
 
-export function App() {
+export interface AppProps {
+  accountsApi?: AccountsApi;
+  workspacesApi?: WorkspacesApi;
+  launchApi?: LaunchApi;
+}
+
+export function App({ accountsApi, workspacesApi, launchApi }: AppProps = {}) {
   const [activeView, setActiveView] = useState<ShellView>('workspaces');
+  const [lastSelectedWorkspaceId, setLastSelectedWorkspaceId] = useState<string | null>(null);
 
   return (
     <div className="app-shell">
       <aside className="sidebar" aria-label="Primary Navigation">
         <div>
           <div className="brand">
-            <div className="brand-mark" aria-hidden="true">
-              TD
-            </div>
+            <img
+              src={taskDockLogo}
+              alt=""
+              aria-hidden="true"
+              className="brand-mark-logo"
+              width={32}
+              height={32}
+            />
             <div className="brand-text">
               <span className="brand-title">TaskDock</span>
               <span className="brand-subtitle">Local Workspace Launcher</span>
@@ -46,9 +62,16 @@ export function App() {
 
       <main className="main-content">
         {activeView === 'workspaces' ? (
-          <WorkspacesView onNavigateToAccounts={() => setActiveView('accounts')} />
+          <WorkspacesView
+            workspacesApi={workspacesApi}
+            accountsApi={accountsApi}
+            launchApi={launchApi}
+            initialSelectedWorkspaceId={lastSelectedWorkspaceId}
+            onSelectedWorkspaceChange={setLastSelectedWorkspaceId}
+            onNavigateToAccounts={() => setActiveView('accounts')}
+          />
         ) : (
-          <AccountsView />
+          <AccountsView accountsApi={accountsApi} />
         )}
       </main>
     </div>

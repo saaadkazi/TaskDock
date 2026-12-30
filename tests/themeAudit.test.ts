@@ -25,23 +25,68 @@ function isRedHue({ r, g, b }: { r: number; g: number; b: number }): boolean {
   return r >= 150 && g <= 95 && b <= 95 && r - g >= 70;
 }
 
+function collectFiles(dir: string, exts: readonly string[]): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectFiles(full, exts));
+    } else if (exts.some((ext) => entry.name.endsWith(ext))) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
 describe('Light/White Visual Theme Audit', () => {
-  it('enforces light theme with no dark theme overrides or red accents in CSS tokens', () => {
+  it('enforces light theme with no dark theme overrides or red accents across all CSS, HTML, and UI source files', () => {
     const tokensCss = fs.readFileSync(
       path.join(projectRoot, 'src', 'styles', 'tokens.css'),
       'utf-8'
     );
+    const indexHtml = fs.readFileSync(path.join(projectRoot, 'index.html'), 'utf-8');
 
     expect(tokensCss).toMatch(/color-scheme:\s*light;/i);
     expect(tokensCss).toMatch(/--bg-canvas:\s*#ffffff;/i);
-    expect(tokensCss).not.toMatch(/prefers-color-scheme:\s*dark/i);
+    expect(indexHtml).toMatch(/name="color-scheme"\s+content="light"/i);
 
-    const hexMatches = tokensCss.match(/#[0-9a-fA-F]{3,6}\b/g) ?? [];
-    expect(hexMatches.length).toBeGreaterThan(0);
+    const uiFiles = [
+      path.join(projectRoot, 'index.html'),
+      ...collectFiles(path.join(projectRoot, 'src'), ['.css', '.tsx', '.ts'])
+    ];
+    expect(uiFiles.length).toBeGreaterThanOrEqual(4);
 
-    for (const hex of hexMatches) {
-      const rgb = hexToRgb(hex);
-      expect(isRedHue(rgb), `Unexpected red token color found: ${hex}`).toBe(false);
+    const namedRedPattern =
+      /(?:color|background|border|accent|fill|stroke)[^;{}]*:\s*(?:red|crimson|firebrick|darkred|tomato|indianred|salmon|scarlet)\b/i;
+
+    for (const file of uiFiles) {
+      const content = fs.readFileSync(file, 'utf-8');
+      const rel = path.relative(projectRoot, file);
+
+      expect(content, `Dark media query found in ${rel}`).not.toMatch(
+        /prefers-color-scheme:\s*dark/i
+      );
+      expect(content, `Dark color-scheme found in ${rel}`).not.toMatch(/color-scheme:\s*dark/i);
+      expect(content, `Named red style found in ${rel}`).not.toMatch(namedRedPattern);
+
+      const hexMatches = content.match(/#[0-9a-fA-F]{3,6}\b/g) ?? [];
+      for (const hex of hexMatches) {
+        if (hex.length !== 4 && hex.length !== 7) continue;
+        const rgb = hexToRgb(hex);
+        expect(isRedHue(rgb), `Unexpected red color ${hex} found in ${rel}`).toBe(false);
+      }
+
+      const rgbMatches = content.matchAll(
+        /rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[\d.]+)?\s*\)/gi
+      );
+      for (const match of rgbMatches) {
+        const rgb = {
+          r: Number(match[1]),
+          g: Number(match[2]),
+          b: Number(match[3])
+        };
+        expect(isRedHue(rgb), `Unexpected red rgb() color ${match[0]} found in ${rel}`).toBe(false);
+      }
     }
   });
 
@@ -50,5 +95,59 @@ describe('Light/White Visual Theme Audit', () => {
 
     expect(mainTs).toContain("nativeTheme.themeSource = 'light'");
     expect(mainTs).toContain("backgroundColor: '#FFFFFF'");
+    expect(mainTs).toContain("const APP_USER_MODEL_ID = 'com.taskdock.desktop'");
+    expect(mainTs).toContain('app.setAppUserModelId(APP_USER_MODEL_ID)');
+    expect(mainTs).toContain('resolveAppIconPath');
+  });
+
+  it('includes a valid multi-resolution TaskDock .ico, light/white SVG logo, and NSIS per-user installer configuration', () => {
+    const icoPath = path.join(projectRoot, 'build', 'icon.ico');
+    expect(fs.existsSync(icoPath)).toBe(true);
+    const icoBytes = fs.readFileSync(icoPath);
+    // Windows ICO header: reserved=0 (2 bytes), type=1 (2 bytes), imageCount (2 bytes)
+    expect(icoBytes.readUInt16LE(0)).toBe(0);
+    expect(icoBytes.readUInt16LE(2)).toBe(1);
+    const frameCount = icoBytes.readUInt16LE(4);
+    expect(frameCount).toBeGreaterThanOrEqual(6);
+
+    const frameWidths: number[] = [];
+    for (let i = 0; i < frameCount; i += 1) {
+      const w = icoBytes.readUInt8(6 + i * 16);
+      frameWidths.push(w === 0 ? 256 : w);
+    }
+    expect(frameWidths).toEqual(expect.arrayContaining([16, 32, 48, 256]));
+
+    const svgPath = path.join(projectRoot, 'src', 'assets', 'taskdock-logo.svg');
+    expect(fs.existsSync(svgPath)).toBe(true);
+    const svgContent = fs.readFileSync(svgPath, 'utf-8');
+    const svgHexes = svgContent.match(/#[0-9a-fA-F]{3,6}\b/g) ?? [];
+    expect(svgHexes.length).toBeGreaterThan(0);
+    for (const hex of svgHexes) {
+      expect(isRedHue(hexToRgb(hex)), `Unexpected red color ${hex} in taskdock-logo.svg`).toBe(
+        false
+      );
+    }
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf-8')) as {
+      build?: {
+        appId?: string;
+        productName?: string;
+        win?: { icon?: string };
+        nsis?: {
+          perMachine?: boolean;
+          createDesktopShortcut?: boolean;
+          createStartMenuShortcut?: boolean;
+          deleteAppDataOnUninstall?: boolean;
+        };
+      };
+    };
+
+    expect(pkg.build?.appId).toBe('com.taskdock.desktop');
+    expect(pkg.build?.productName).toBe('TaskDock');
+    expect(pkg.build?.win?.icon).toBe('build/icon.ico');
+    expect(pkg.build?.nsis?.perMachine).toBe(false);
+    expect(pkg.build?.nsis?.createDesktopShortcut).toBe(true);
+    expect(pkg.build?.nsis?.createStartMenuShortcut).toBe(true);
+    expect(pkg.build?.nsis?.deleteAppDataOnUninstall).toBe(false);
   });
 });

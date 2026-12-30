@@ -60,24 +60,51 @@ export function spawnDetachedProcess(request: SpawnRequest): Promise<void> {
 
 /**
  * Opens a local file or .lnk shortcut via Windows ShellExecute (detached from TaskDock).
- * Passes targetPath through an environment variable so spaces, quotes, and special
- * characters never undergo shell parsing or escaping ambiguities.
+ * Passes targetPath through an environment variable so spaces, parentheses, quotes, and
+ * special characters never undergo shell parsing, and awaits PowerShell's Start-Process
+ * handoff so ShellExecute errors are reported accurately while the launched app runs detached.
  */
-export async function openPathWithWindowsShell(targetPath: string): Promise<void> {
-  await spawnDetachedProcess({
-    command: 'powershell.exe',
-    args: [
-      '-NoProfile',
-      '-NonInteractive',
-      '-WindowStyle',
-      'Hidden',
-      '-Command',
-      'Start-Process -FilePath $env:TASKDOCK_LAUNCH_TARGET'
-    ],
-    windowsHide: true,
-    env: buildCleanChildEnv(process.env, {
-      TASKDOCK_LAUNCH_TARGET: targetPath
-    })
+export function openPathWithWindowsShell(targetPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        'Start-Process -FilePath $env:TASKDOCK_LAUNCH_TARGET -ErrorAction Stop'
+      ],
+      {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        windowsHide: true,
+        env: buildCleanChildEnv(process.env, {
+          TASKDOCK_LAUNCH_TARGET: targetPath
+        })
+      }
+    );
+
+    let stderr = '';
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += chunk.toString();
+    });
+
+    child.once('error', (err) => reject(err));
+    child.once('close', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        const detail = stderr.trim();
+        reject(
+          new Error(
+            detail.length > 0
+              ? detail
+              : `Windows shell failed to open "${targetPath}" (exit code ${String(code)}).`
+          )
+        );
+      }
+    });
   });
 }
 

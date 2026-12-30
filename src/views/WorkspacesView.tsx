@@ -29,6 +29,8 @@ interface WorkspacesViewProps {
   workspacesApi?: WorkspacesApi;
   accountsApi?: AccountsApi;
   launchApi?: LaunchApi;
+  initialSelectedWorkspaceId?: string | null;
+  onSelectedWorkspaceChange?: (workspaceId: string | null) => void;
   onNavigateToAccounts?: () => void;
 }
 
@@ -91,6 +93,8 @@ export function WorkspacesView({
   workspacesApi,
   accountsApi,
   launchApi,
+  initialSelectedWorkspaceId = null,
+  onSelectedWorkspaceChange,
   onNavigateToAccounts
 }: WorkspacesViewProps) {
   const api = workspacesApi ?? window.taskDock?.workspaces;
@@ -100,7 +104,9 @@ export function WorkspacesView({
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState<boolean>(!resolvedAccountsApi);
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(
+    initialSelectedWorkspaceId
+  );
   const [loading, setLoading] = useState<boolean>(Boolean(api));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -175,6 +181,10 @@ export function WorkspacesView({
     void loadAccounts();
   }, [loadWorkspaces, loadAccounts]);
 
+  useEffect(() => {
+    onSelectedWorkspaceChange?.(selectedWorkspaceId);
+  }, [selectedWorkspaceId, onSelectedWorkspaceChange]);
+
   const selectedWorkspace =
     workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null;
 
@@ -239,18 +249,27 @@ export function WorkspacesView({
     }
 
     setLaunchingMode('all');
-    const result = await resolvedLaunchApi.launchWorkspace({
-      workspaceId: selectedWorkspace.id,
-      mode: 'all'
-    });
-    setLaunchingMode(null);
+    try {
+      const result = await resolvedLaunchApi.launchWorkspace({
+        workspaceId: selectedWorkspace.id,
+        mode: 'all'
+      });
 
-    if (!result.ok) {
-      setActionError(result.error);
-      return;
+      if (!result.ok) {
+        setActionError(result.error);
+        return;
+      }
+
+      setLaunchSummary(result.value);
+    } catch (err) {
+      setActionError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'An unexpected error occurred while launching this workspace.'
+      );
+    } finally {
+      setLaunchingMode(null);
     }
-
-    setLaunchSummary(result.value);
   };
 
   const handleOpenSelected = async () => {
@@ -264,20 +283,29 @@ export function WorkspacesView({
     }
 
     setLaunchingMode('selected');
-    const result = await resolvedLaunchApi.launchWorkspace({
-      workspaceId: selectedWorkspace.id,
-      mode: 'selected',
-      selectedResourceIds: activeSelectedResourceIds,
-      includeWordTemplate: isWordTemplateSelected
-    });
-    setLaunchingMode(null);
+    try {
+      const result = await resolvedLaunchApi.launchWorkspace({
+        workspaceId: selectedWorkspace.id,
+        mode: 'selected',
+        selectedResourceIds: activeSelectedResourceIds,
+        includeWordTemplate: isWordTemplateSelected
+      });
 
-    if (!result.ok) {
-      setActionError(result.error);
-      return;
+      if (!result.ok) {
+        setActionError(result.error);
+        return;
+      }
+
+      setLaunchSummary(result.value);
+    } catch (err) {
+      setActionError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'An unexpected error occurred while launching selected items.'
+      );
+    } finally {
+      setLaunchingMode(null);
     }
-
-    setLaunchSummary(result.value);
   };
 
   const resetEditorSubforms = () => {

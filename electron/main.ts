@@ -1,15 +1,33 @@
 import { app, BrowserWindow, Menu, nativeTheme } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { registerAccountIpcHandlers } from './ipc/accountsIpc';
 import { registerLaunchIpcHandlers } from './ipc/launchIpc';
 import { registerWorkspaceIpcHandlers } from './ipc/workspacesIpc';
 import { ConfigStore } from './storage/configStore';
 
+const APP_USER_MODEL_ID = 'com.taskdock.desktop';
+
 let mainWindow: BrowserWindow | null = null;
 const configStore = new ConfigStore();
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, 'icon.ico'),
+    path.join(app.getAppPath(), 'build', 'icon.ico'),
+    path.join(__dirname, '..', '..', 'build', 'icon.ico')
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 function createMainWindow(): BrowserWindow {
   nativeTheme.themeSource = 'light';
+  const iconPath = resolveAppIconPath();
 
   const win = new BrowserWindow({
     title: 'TaskDock',
@@ -18,6 +36,7 @@ function createMainWindow(): BrowserWindow {
     minWidth: 840,
     minHeight: 560,
     backgroundColor: '#FFFFFF',
+    ...(iconPath ? { icon: iconPath } : {}),
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
@@ -35,6 +54,20 @@ function createMainWindow(): BrowserWindow {
   });
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  const allowedOrigin = devServerUrl ? new URL(devServerUrl).origin : null;
+
+  // Prevent accidental external navigation or popup windows (e.g., dragging a URL/file onto the app)
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, targetUrl) => {
+    if (allowedOrigin && targetUrl.startsWith(allowedOrigin)) {
+      return;
+    }
+    if (!allowedOrigin && targetUrl.startsWith('file://')) {
+      return;
+    }
+    event.preventDefault();
+  });
+
   if (devServerUrl) {
     void win.loadURL(devServerUrl);
   } else {
@@ -86,6 +119,9 @@ if (!hasSingleInstanceLock) {
   });
 
   void app.whenReady().then(() => {
+    if (process.platform === 'win32') {
+      app.setAppUserModelId(APP_USER_MODEL_ID);
+    }
     Menu.setApplicationMenu(null);
     registerAccountIpcHandlers(configStore);
     registerWorkspaceIpcHandlers(configStore, () => mainWindow);

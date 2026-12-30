@@ -43,17 +43,11 @@ body,
   margin-bottom: 14px;
 }
 
-.brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  background-color: var(--accent-primary);
-  color: #ffffff;
-  font-weight: 700;
-  font-size: 14px;
-  display: grid;
-  place-items: center;
-  letter-spacing: 0.02em;
+.brand-mark-logo {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: block;
 }
 
 .brand-text {
