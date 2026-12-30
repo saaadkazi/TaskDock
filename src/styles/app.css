@@ -712,3 +712,62 @@ body,
   color: var(--text-secondary);
   word-break: break-all;
 }
+
+.radio-fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.radio-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.radio-option input[type='radio'] {
+  accent-color: var(--accent-primary);
+}
+
+.word-template-summary {
+  align-items: flex-start;
+}
+
+.template-details {
+  margin: 6px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.template-detail-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.template-detail-row dt {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.template-detail-row dd {
+  margin: 0;
+}
+
+.template-detail-value {
+  color: var(--text-secondary);
+}

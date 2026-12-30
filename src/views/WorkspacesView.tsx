@@ -7,11 +7,13 @@ import type {
   DesktopAppResource,
   LocalFileResource,
   PlainFolderResource,
+  WordTemplateConfig,
   Workspace,
   WorkspaceResourceInput
 } from '../../shared/types';
 import { isBrowserLink, validateResourceInput, validateWorkspaceName } from '../../shared/validation';
 import { BrowserLinksSection } from '../components/BrowserLinksSection';
+import { WordTemplateSection } from '../components/WordTemplateSection';
 
 type LocalResource =
   | PlainFolderResource
@@ -458,6 +460,38 @@ export function WorkspacesView({
     await loadAccounts();
   };
 
+  const handleSaveWordTemplate = async (
+    template: WordTemplateConfig
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!selectedWorkspace || !api) {
+      return { ok: false, error: 'Local desktop storage is unavailable in this environment.' };
+    }
+    setStatusMessage(null);
+    const result = await api.setWordTemplate(selectedWorkspace.id, template);
+    if (!result.ok) {
+      return result;
+    }
+    setStatusMessage(`Saved Word template settings for "${selectedWorkspace.name}".`);
+    await loadWorkspaces(selectedWorkspace.id);
+    return { ok: true };
+  };
+
+  const handleRemoveWordTemplate = async () => {
+    if (!selectedWorkspace || !api) return;
+    setActionError(null);
+    setStatusMessage(null);
+
+    const result = await api.setWordTemplate(selectedWorkspace.id, null);
+    if (!result.ok) {
+      setActionError(result.error);
+      return;
+    }
+    setStatusMessage(
+      `Removed Word template setting from "${selectedWorkspace.name}". The master .docx file and destination folder on disk were not deleted.`
+    );
+    await loadWorkspaces(selectedWorkspace.id);
+  };
+
   return (
     <section aria-labelledby="workspaces-heading" className="main-content">
       <header className="view-header view-header-row">
@@ -467,7 +501,7 @@ export function WorkspacesView({
           </h1>
           <p className="view-description">
             Create and organize workspaces with your local folders, Antigravity project folders,
-            local files, desktop apps, and assigned browser links.
+            local files, desktop apps, assigned browser links, and optional Word template.
           </p>
         </div>
 
@@ -586,7 +620,7 @@ export function WorkspacesView({
 
               <ul className="workspace-selector-list">
                 {workspaces.map((ws) => {
-                  const totalCount = ws.resources.length;
+                  const totalCount = ws.resources.length + (ws.wordTemplate ? 1 : 0);
                   const isSelected = ws.id === selectedWorkspace?.id;
                   return (
                     <li key={ws.id}>
@@ -903,7 +937,7 @@ export function WorkspacesView({
                 </div>
 
                 <BrowserLinksSection
-                  key={selectedWorkspace.id}
+                  key={`links-${selectedWorkspace.id}`}
                   workspaceName={selectedWorkspace.name}
                   links={browserLinks}
                   accounts={accounts}
@@ -912,6 +946,15 @@ export function WorkspacesView({
                   onUpdateLink={handleUpdateBrowserLink}
                   onRemoveLink={handleRemoveBrowserLink}
                   onNavigateToAccounts={onNavigateToAccounts}
+                />
+
+                <WordTemplateSection
+                  key={`template-${selectedWorkspace.id}`}
+                  wordTemplate={selectedWorkspace.wordTemplate}
+                  onSaveTemplate={handleSaveWordTemplate}
+                  onRemoveTemplate={handleRemoveWordTemplate}
+                  onPickDocxFile={() => (api ? api.pickDocxFile() : Promise.resolve(null))}
+                  onPickFolder={() => (api ? api.pickFolder() : Promise.resolve(null))}
                 />
               </div>
             )}

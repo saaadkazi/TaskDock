@@ -5,6 +5,7 @@ import {
 } from '../../shared/workspacesApi';
 import type {
   ValidationResult,
+  WordTemplateConfig,
   Workspace,
   WorkspaceResource,
   WorkspaceResourceInput
@@ -15,6 +16,7 @@ export interface WorkspaceDialogPickers {
   pickFolder: () => Promise<string | null>;
   pickFile: () => Promise<string | null>;
   pickDesktopApp: () => Promise<string | null>;
+  pickDocxFile?: () => Promise<string | null>;
 }
 
 function formatPersistenceError(err: unknown): string {
@@ -68,6 +70,27 @@ function createElectronDialogPickers(getWindow: () => BrowserWindow | null): Wor
           {
             name: 'Windows Applications & Shortcuts (*.exe, *.lnk)',
             extensions: ['exe', 'lnk']
+          }
+        ]
+      };
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || result.filePaths.length === 0) {
+        return null;
+      }
+      return result.filePaths[0];
+    },
+
+    pickDocxFile: async (): Promise<string | null> => {
+      const parent = getWindow();
+      const options: Electron.OpenDialogOptions = {
+        title: 'Select Master Word Template (.docx)',
+        properties: ['openFile'],
+        filters: [
+          {
+            name: 'Word Document (*.docx)',
+            extensions: ['docx']
           }
         ]
       };
@@ -153,9 +176,21 @@ export function createWorkspaceHandlers(
       }
     },
 
+    setWordTemplate: async (
+      workspaceId: string,
+      template: WordTemplateConfig | null
+    ): Promise<ValidationResult<WordTemplateConfig | null>> => {
+      try {
+        return store.setWordTemplate(workspaceId, template);
+      } catch (err) {
+        return { ok: false, error: formatPersistenceError(err) };
+      }
+    },
+
     pickFolder: () => dialogs.pickFolder(),
     pickFile: () => dialogs.pickFile(),
-    pickDesktopApp: () => dialogs.pickDesktopApp()
+    pickDesktopApp: () => dialogs.pickDesktopApp(),
+    pickDocxFile: () => (dialogs.pickDocxFile ? dialogs.pickDocxFile() : Promise.resolve(null))
   };
 }
 
@@ -188,7 +223,13 @@ export function registerWorkspaceIpcHandlers(
     (_event, workspaceId: string, resourceId: string) =>
       handlers.removeResource(workspaceId, resourceId)
   );
+  ipcMain.handle(
+    WORKSPACE_IPC_CHANNELS.setWordTemplate,
+    (_event, workspaceId: string, template: WordTemplateConfig | null) =>
+      handlers.setWordTemplate(workspaceId, template)
+  );
   ipcMain.handle(WORKSPACE_IPC_CHANNELS.pickFolder, () => handlers.pickFolder());
   ipcMain.handle(WORKSPACE_IPC_CHANNELS.pickFile, () => handlers.pickFile());
   ipcMain.handle(WORKSPACE_IPC_CHANNELS.pickDesktopApp, () => handlers.pickDesktopApp());
+  ipcMain.handle(WORKSPACE_IPC_CHANNELS.pickDocxFile, () => handlers.pickDocxFile());
 }

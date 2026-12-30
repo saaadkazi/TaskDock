@@ -1,7 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ACCOUNT_IPC_CHANNELS, AccountsApi } from '../shared/accountsApi';
 import type { WORKSPACE_IPC_CHANNELS, WorkspacesApi } from '../shared/workspacesApi';
-import type { AccountProfileInput, WorkspaceResourceInput } from '../shared/types';
+import type {
+  AccountProfileInput,
+  WordTemplateConfig,
+  WorkspaceResourceInput
+} from '../shared/types';
 
 export interface TaskDockRuntimeInfo {
   appName: string;
@@ -29,9 +33,11 @@ const WORKSPACE_CHANNELS: typeof WORKSPACE_IPC_CHANNELS = {
   addResource: 'taskdock:workspaces:addResource',
   updateResource: 'taskdock:workspaces:updateResource',
   removeResource: 'taskdock:workspaces:removeResource',
+  setWordTemplate: 'taskdock:workspaces:setWordTemplate',
   pickFolder: 'taskdock:dialog:pickFolder',
   pickFile: 'taskdock:dialog:pickFile',
-  pickDesktopApp: 'taskdock:dialog:pickDesktopApp'
+  pickDesktopApp: 'taskdock:dialog:pickDesktopApp',
+  pickDocxFile: 'taskdock:dialog:pickDocxFile'
 };
 
 const runtimeInfo: TaskDockRuntimeInfo = {
@@ -63,9 +69,12 @@ const workspacesApi: WorkspacesApi = {
     ipcRenderer.invoke(WORKSPACE_CHANNELS.updateResource, workspaceId, resourceId, input),
   removeResource: (workspaceId: string, resourceId: string) =>
     ipcRenderer.invoke(WORKSPACE_CHANNELS.removeResource, workspaceId, resourceId),
+  setWordTemplate: (workspaceId: string, template: WordTemplateConfig | null) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.setWordTemplate, workspaceId, template),
   pickFolder: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickFolder),
   pickFile: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickFile),
-  pickDesktopApp: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickDesktopApp)
+  pickDesktopApp: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickDesktopApp),
+  pickDocxFile: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickDocxFile)
 };
 
 contextBridge.exposeInMainWorld('taskDock', {

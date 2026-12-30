@@ -1,5 +1,6 @@
 import type {
   ValidationResult,
+  WordTemplateConfig,
   Workspace,
   WorkspaceResource,
   WorkspaceResourceInput
@@ -13,9 +14,11 @@ export const WORKSPACE_IPC_CHANNELS = {
   addResource: 'taskdock:workspaces:addResource',
   updateResource: 'taskdock:workspaces:updateResource',
   removeResource: 'taskdock:workspaces:removeResource',
+  setWordTemplate: 'taskdock:workspaces:setWordTemplate',
   pickFolder: 'taskdock:dialog:pickFolder',
   pickFile: 'taskdock:dialog:pickFile',
-  pickDesktopApp: 'taskdock:dialog:pickDesktopApp'
+  pickDesktopApp: 'taskdock:dialog:pickDesktopApp',
+  pickDocxFile: 'taskdock:dialog:pickDocxFile'
 } as const;
 
 export interface WorkspacesApi {
@@ -33,7 +36,12 @@ export interface WorkspacesApi {
     input: WorkspaceResourceInput
   ) => Promise<ValidationResult<WorkspaceResource>>;
   removeResource: (workspaceId: string, resourceId: string) => Promise<ValidationResult<void>>;
+  setWordTemplate: (
+    workspaceId: string,
+    template: WordTemplateConfig | null
+  ) => Promise<ValidationResult<WordTemplateConfig | null>>;
   pickFolder: () => Promise<string | null>;
   pickFile: () => Promise<string | null>;
   pickDesktopApp: () => Promise<string | null>;
+  pickDocxFile: () => Promise<string | null>;
 }
