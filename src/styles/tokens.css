@@ -1,0 +1,45 @@
+/* TaskDock Light/White Visual Tokens
+ * Confirmed Scope Rule: Clean light/white Windows 11 desktop aesthetic.
+ * Strictly NO dark theme and NO red theme/accent.
+ */
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #f6f8fa;
+  --bg-surface: #ffffff;
+  --bg-surface-subtle: #f8fafc;
+  --bg-hover: #eef2f6;
+  --bg-active: #eff6ff;
+
+  /* Borders */
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  /* Typography */
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  /* Primary Accent (Calm Cobalt Blue — no red accents) */
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #1d4ed8;
+  --accent-primary-soft: #dbeafe;
+
+  /* Status Tokens (Calm non-red styling for notices & success) */
+  --status-notice-bg: #fffbeb;
+  --status-notice-border: #fcd34d;
+  --status-notice-text: #92400e;
+
+  --status-success-bg: #f0fdf4;
+  --status-success-border: #bbf7d0;
+  --status-success-text: #166534;
+
+  /* Typography & Radii */
+  --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
