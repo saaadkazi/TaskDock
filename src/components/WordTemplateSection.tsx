@@ -10,6 +10,8 @@ interface WordTemplateSectionProps {
   onRemoveTemplate: () => Promise<void>;
   onPickDocxFile: () => Promise<string | null>;
   onPickFolder: () => Promise<string | null>;
+  isSelected?: boolean;
+  onToggleSelect?: () => void;
 }
 
 function getFileBasename(filePath: string): string {
@@ -23,7 +25,9 @@ export function WordTemplateSection({
   onSaveTemplate,
   onRemoveTemplate,
   onPickDocxFile,
-  onPickFolder
+  onPickFolder,
+  isSelected = false,
+  onToggleSelect
 }: WordTemplateSectionProps) {
   const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
   const [masterPathInput, setMasterPathInput] = useState<string>('');
@@ -285,33 +289,50 @@ export function WordTemplateSection({
       )}
 
       {wordTemplate && !isFormOpen && (
-        <div className="resource-row word-template-summary">
-          <div className="account-row-main">
-            <div className="resource-row-header">
-              <span className="meta-pill meta-pill-accent">Optional Word Template (.docx)</span>
-              <span className="resource-target-note">
-                Master file remains unchanged; existing outputs are never overwritten
-              </span>
-            </div>
+        <div
+          className={
+            isSelected
+              ? 'resource-row word-template-summary resource-row-selected'
+              : 'resource-row word-template-summary'
+          }
+        >
+          <div className="resource-row-leading">
+            {onToggleSelect && (
+              <input
+                type="checkbox"
+                className="resource-select-checkbox"
+                checked={isSelected}
+                onChange={onToggleSelect}
+                aria-label="Select Word template for Open Selected"
+              />
+            )}
+            <div className="account-row-main">
+              <div className="resource-row-header">
+                <span className="meta-pill meta-pill-accent">Optional Word Template (.docx)</span>
+                <span className="resource-target-note">
+                  Master file remains unchanged; existing outputs are never overwritten
+                </span>
+              </div>
 
-            <dl className="template-details">
-              <div className="template-detail-row">
-                <dt>Master template:</dt>
-                <dd className="resource-path-text">{wordTemplate.masterPath}</dd>
-              </div>
-              <div className="template-detail-row">
-                <dt>Destination folder:</dt>
-                <dd className="resource-path-text">{wordTemplate.destinationFolder}</dd>
-              </div>
-              <div className="template-detail-row">
-                <dt>Output filename:</dt>
-                <dd className="template-detail-value">
-                  {wordTemplate.namingMode === 'custom'
-                    ? `Custom name (${wordTemplate.customOutputName})`
-                    : `Use template filename (${getFileBasename(wordTemplate.masterPath)})`}
-                </dd>
-              </div>
-            </dl>
+              <dl className="template-details">
+                <div className="template-detail-row">
+                  <dt>Master template:</dt>
+                  <dd className="resource-path-text">{wordTemplate.masterPath}</dd>
+                </div>
+                <div className="template-detail-row">
+                  <dt>Destination folder:</dt>
+                  <dd className="resource-path-text">{wordTemplate.destinationFolder}</dd>
+                </div>
+                <div className="template-detail-row">
+                  <dt>Output filename:</dt>
+                  <dd className="template-detail-value">
+                    {wordTemplate.namingMode === 'custom'
+                      ? `Custom name (${wordTemplate.customOutputName})`
+                      : `Use template filename (${getFileBasename(wordTemplate.masterPath)})`}
+                  </dd>
+                </div>
+              </dl>
+            </div>
           </div>
 
           <div className="account-row-actions">

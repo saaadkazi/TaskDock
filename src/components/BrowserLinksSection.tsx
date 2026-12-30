@@ -15,6 +15,8 @@ interface BrowserLinksSectionProps {
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onRemoveLink: (resource: BrowserLinkResource) => Promise<void>;
   onNavigateToAccounts?: () => void;
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (resourceId: string) => void;
 }
 
 export function BrowserLinksSection({
@@ -25,7 +27,9 @@ export function BrowserLinksSection({
   onAddLink,
   onUpdateLink,
   onRemoveLink,
-  onNavigateToAccounts
+  onNavigateToAccounts,
+  selectedIds,
+  onToggleSelect
 }: BrowserLinksSectionProps) {
   const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
   const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
@@ -233,19 +237,34 @@ export function BrowserLinksSection({
         <ul className="account-list resource-list" aria-label="Workspace browser links">
           {links.map((link) => {
             const assignedAccount = accountById.get(link.accountId);
+            const isChecked = selectedIds ? selectedIds.has(link.id) : false;
             return (
-              <li key={link.id} className="resource-row">
-                <div className="account-row-main">
-                  <div className="resource-row-header">
-                    <span className="meta-pill">Browser Link</span>
-                    <span className="meta-pill meta-pill-accent">
-                      {assignedAccount
-                        ? `${assignedAccount.label} (${assignedAccount.chromeProfileDirectory})`
-                        : `Unresolved account (${link.accountId})`}
-                    </span>
+              <li
+                key={link.id}
+                className={isChecked ? 'resource-row resource-row-selected' : 'resource-row'}
+              >
+                <div className="resource-row-leading">
+                  {onToggleSelect && (
+                    <input
+                      type="checkbox"
+                      className="resource-select-checkbox"
+                      checked={isChecked}
+                      onChange={() => onToggleSelect(link.id)}
+                      aria-label={`Select ${link.label ?? link.url} for Open Selected`}
+                    />
+                  )}
+                  <div className="account-row-main">
+                    <div className="resource-row-header">
+                      <span className="meta-pill">Browser Link</span>
+                      <span className="meta-pill meta-pill-accent">
+                        {assignedAccount
+                          ? `${assignedAccount.label} (${assignedAccount.chromeProfileDirectory})`
+                          : `Unresolved account (${link.accountId})`}
+                      </span>
+                    </div>
+                    {link.label && <div className="account-row-label">{link.label}</div>}
+                    <div className="resource-path-text">{link.url}</div>
                   </div>
-                  {link.label && <div className="account-row-label">{link.label}</div>}
-                  <div className="resource-path-text">{link.url}</div>
                 </div>
 
                 <div className="account-row-actions">

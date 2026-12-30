@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ACCOUNT_IPC_CHANNELS, AccountsApi } from '../shared/accountsApi';
+import type {
+  LAUNCH_IPC_CHANNELS,
+  LaunchApi,
+  WorkspaceLaunchRequest
+} from '../shared/launchApi';
 import type { WORKSPACE_IPC_CHANNELS, WorkspacesApi } from '../shared/workspacesApi';
 import type {
   AccountProfileInput,
@@ -40,6 +45,10 @@ const WORKSPACE_CHANNELS: typeof WORKSPACE_IPC_CHANNELS = {
   pickDocxFile: 'taskdock:dialog:pickDocxFile'
 };
 
+const LAUNCH_CHANNELS: typeof LAUNCH_IPC_CHANNELS = {
+  launchWorkspace: 'taskdock:launch:workspace'
+};
+
 const runtimeInfo: TaskDockRuntimeInfo = {
   appName: 'TaskDock',
   platform: process.platform,
@@ -77,8 +86,14 @@ const workspacesApi: WorkspacesApi = {
   pickDocxFile: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickDocxFile)
 };
 
+const launchApi: LaunchApi = {
+  launchWorkspace: (request: WorkspaceLaunchRequest) =>
+    ipcRenderer.invoke(LAUNCH_CHANNELS.launchWorkspace, request)
+};
+
 contextBridge.exposeInMainWorld('taskDock', {
   getRuntimeInfo: (): TaskDockRuntimeInfo => runtimeInfo,
   accounts: accountsApi,
-  workspaces: workspacesApi
+  workspaces: workspacesApi,
+  launch: launchApi
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AccountSummary, AccountsApi } from '../../shared/accountsApi';
+import type { LaunchApi, WorkspaceLaunchSummary } from '../../shared/launchApi';
 import type { WorkspacesApi } from '../../shared/workspacesApi';
 import type {
   AntigravityFolderResource,
@@ -13,6 +14,7 @@ import type {
 } from '../../shared/types';
 import { isBrowserLink, validateResourceInput, validateWorkspaceName } from '../../shared/validation';
 import { BrowserLinksSection } from '../components/BrowserLinksSection';
+import { LaunchResultsPanel } from '../components/LaunchResultsPanel';
 import { WordTemplateSection } from '../components/WordTemplateSection';
 
 type LocalResource =
@@ -26,6 +28,7 @@ type LocalResourceType = LocalResource['type'];
 interface WorkspacesViewProps {
   workspacesApi?: WorkspacesApi;
   accountsApi?: AccountsApi;
+  launchApi?: LaunchApi;
   onNavigateToAccounts?: () => void;
 }
 
@@ -87,10 +90,12 @@ function isLocalResource(resource: Workspace['resources'][number]): resource is 
 export function WorkspacesView({
   workspacesApi,
   accountsApi,
+  launchApi,
   onNavigateToAccounts
 }: WorkspacesViewProps) {
   const api = workspacesApi ?? window.taskDock?.workspaces;
   const resolvedAccountsApi = accountsApi ?? window.taskDock?.accounts;
+  const resolvedLaunchApi = launchApi ?? window.taskDock?.launch;
 
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
@@ -120,6 +125,12 @@ export function WorkspacesView({
   const [resourceLabelInput, setResourceLabelInput] = useState<string>('');
   const [resourceFormError, setResourceFormError] = useState<string | null>(null);
   const [submittingResource, setSubmittingResource] = useState<boolean>(false);
+
+  // Launch orchestration & Open Selected state
+  const [selectedResourceIds, setSelectedResourceIds] = useState<Set<string>>(() => new Set());
+  const [wordTemplateSelected, setWordTemplateSelected] = useState<boolean>(false);
+  const [launchingMode, setLaunchingMode] = useState<'all' | 'selected' | null>(null);
+  const [launchSummary, setLaunchSummary] = useState<WorkspaceLaunchSummary | null>(null);
 
   const loadWorkspaces = useCallback(
     async (preferredId?: string | null) => {
@@ -175,6 +186,100 @@ export function WorkspacesView({
     ? selectedWorkspace.resources.filter(isBrowserLink)
     : [];
 
+  const totalLaunchableCount = selectedWorkspace
+    ? selectedWorkspace.resources.length + (selectedWorkspace.wordTemplate ? 1 : 0)
+    : 0;
+
+  const activeSelectedResourceIds = selectedWorkspace
+    ? selectedWorkspace.resources
+        .map((res) => res.id)
+        .filter((id) => selectedResourceIds.has(id))
+    : [];
+
+  const isWordTemplateSelected = Boolean(selectedWorkspace?.wordTemplate && wordTemplateSelected);
+  const selectedItemCount = activeSelectedResourceIds.length + (isWordTemplateSelected ? 1 : 0);
+
+  const clearLaunchState = () => {
+    setSelectedResourceIds(new Set());
+    setWordTemplateSelected(false);
+    setLaunchSummary(null);
+  };
+
+  const toggleResourceSelection = (resourceId: string) => {
+    setSelectedResourceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(resourceId)) {
+        next.delete(resourceId);
+      } else {
+        next.add(resourceId);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllItems = () => {
+    if (!selectedWorkspace) return;
+    setSelectedResourceIds(new Set(selectedWorkspace.resources.map((res) => res.id)));
+    setWordTemplateSelected(Boolean(selectedWorkspace.wordTemplate));
+  };
+
+  const handleClearSelection = () => {
+    setSelectedResourceIds(new Set());
+    setWordTemplateSelected(false);
+  };
+
+  const handleOpenAll = async () => {
+    if (!selectedWorkspace) return;
+    setActionError(null);
+    setStatusMessage(null);
+
+    if (!resolvedLaunchApi) {
+      setActionError('Workspace launching is unavailable in this environment.');
+      return;
+    }
+
+    setLaunchingMode('all');
+    const result = await resolvedLaunchApi.launchWorkspace({
+      workspaceId: selectedWorkspace.id,
+      mode: 'all'
+    });
+    setLaunchingMode(null);
+
+    if (!result.ok) {
+      setActionError(result.error);
+      return;
+    }
+
+    setLaunchSummary(result.value);
+  };
+
+  const handleOpenSelected = async () => {
+    if (!selectedWorkspace) return;
+    setActionError(null);
+    setStatusMessage(null);
+
+    if (!resolvedLaunchApi) {
+      setActionError('Workspace launching is unavailable in this environment.');
+      return;
+    }
+
+    setLaunchingMode('selected');
+    const result = await resolvedLaunchApi.launchWorkspace({
+      workspaceId: selectedWorkspace.id,
+      mode: 'selected',
+      selectedResourceIds: activeSelectedResourceIds,
+      includeWordTemplate: isWordTemplateSelected
+    });
+    setLaunchingMode(null);
+
+    if (!result.ok) {
+      setActionError(result.error);
+      return;
+    }
+
+    setLaunchSummary(result.value);
+  };
+
   const resetEditorSubforms = () => {
     setIsRenaming(false);
     setRenameInput('');
@@ -192,6 +297,7 @@ export function WorkspacesView({
     setSelectedWorkspaceId(workspaceId);
     setStatusMessage(null);
     resetEditorSubforms();
+    clearLaunchState();
   };
 
   const openCreateForm = () => {
@@ -235,6 +341,7 @@ export function WorkspacesView({
 
     closeCreateForm();
     resetEditorSubforms();
+    clearLaunchState();
     setStatusMessage(`Created workspace "${result.value.name}".`);
     await loadWorkspaces(result.value.id);
   };
@@ -295,6 +402,7 @@ export function WorkspacesView({
     }
 
     resetEditorSubforms();
+    clearLaunchState();
     setStatusMessage(
       `Deleted workspace "${deletedName}" from TaskDock. Local files and folders on disk were not modified.`
     );
@@ -402,6 +510,11 @@ export function WorkspacesView({
     if (editingResourceId === resource.id) {
       closeResourceForm();
     }
+    setSelectedResourceIds((prev) => {
+      const next = new Set(prev);
+      next.delete(resource.id);
+      return next;
+    });
     setStatusMessage(
       `Removed "${resource.label ?? resource.path}" from "${selectedWorkspace.name}". The local item on disk was not deleted.`
     );
@@ -453,6 +566,11 @@ export function WorkspacesView({
       setActionError(result.error);
       return;
     }
+    setSelectedResourceIds((prev) => {
+      const next = new Set(prev);
+      next.delete(resource.id);
+      return next;
+    });
     setStatusMessage(
       `Removed browser link "${resource.label ?? resource.url}" from "${selectedWorkspace.name}".`
     );
@@ -486,6 +604,7 @@ export function WorkspacesView({
       setActionError(result.error);
       return;
     }
+    setWordTemplateSelected(false);
     setStatusMessage(
       `Removed Word template setting from "${selectedWorkspace.name}". The master .docx file and destination folder on disk were not deleted.`
     );
@@ -746,7 +865,64 @@ export function WorkspacesView({
                       </div>
                     </div>
                   )}
+
+                  <div className="workspace-launch-bar" aria-label="Workspace launch controls">
+                    <div className="workspace-launch-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => void handleOpenAll()}
+                        disabled={totalLaunchableCount === 0 || launchingMode !== null}
+                      >
+                        {launchingMode === 'all' ? 'Opening All...' : 'Open All'}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => void handleOpenSelected()}
+                        disabled={selectedItemCount === 0 || launchingMode !== null}
+                      >
+                        {launchingMode === 'selected'
+                          ? 'Opening Selected...'
+                          : selectedItemCount > 0
+                            ? `Open Selected (${selectedItemCount})`
+                            : 'Open Selected'}
+                      </button>
+                    </div>
+
+                    {totalLaunchableCount > 0 && (
+                      <div className="workspace-selection-helpers">
+                        <span className="form-hint">
+                          {selectedItemCount} of {totalLaunchableCount} selected
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-link"
+                          onClick={handleSelectAllItems}
+                          disabled={selectedItemCount === totalLaunchableCount}
+                        >
+                          Select All
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-link"
+                          onClick={handleClearSelection}
+                          disabled={selectedItemCount === 0}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
+
+                {launchSummary && launchSummary.workspaceId === selectedWorkspace.id && (
+                  <LaunchResultsPanel
+                    summary={launchSummary}
+                    onDismiss={() => setLaunchSummary(null)}
+                  />
+                )}
 
                 <div className="panel-card">
                   <div className="resource-toolbar">
@@ -892,25 +1068,40 @@ export function WorkspacesView({
                     <ul className="account-list resource-list" aria-label="Workspace local items">
                       {localResources.map((resource) => {
                         const meta = RESOURCE_META[resource.type];
+                        const isChecked = selectedResourceIds.has(resource.id);
                         return (
-                          <li key={resource.id} className="resource-row">
-                            <div className="account-row-main">
-                              <div className="resource-row-header">
-                                <span
-                                  className={
-                                    meta.isAntigravity ? 'meta-pill meta-pill-accent' : 'meta-pill'
-                                  }
-                                >
-                                  {meta.badge}
-                                </span>
-                                <span className="resource-target-note">
-                                  {meta.targetDescription}
-                                </span>
+                          <li
+                            key={resource.id}
+                            className={
+                              isChecked ? 'resource-row resource-row-selected' : 'resource-row'
+                            }
+                          >
+                            <div className="resource-row-leading">
+                              <input
+                                type="checkbox"
+                                className="resource-select-checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleResourceSelection(resource.id)}
+                                aria-label={`Select ${resource.label ?? resource.path} for Open Selected`}
+                              />
+                              <div className="account-row-main">
+                                <div className="resource-row-header">
+                                  <span
+                                    className={
+                                      meta.isAntigravity ? 'meta-pill meta-pill-accent' : 'meta-pill'
+                                    }
+                                  >
+                                    {meta.badge}
+                                  </span>
+                                  <span className="resource-target-note">
+                                    {meta.targetDescription}
+                                  </span>
+                                </div>
+                                {resource.label && (
+                                  <div className="account-row-label">{resource.label}</div>
+                                )}
+                                <div className="resource-path-text">{resource.path}</div>
                               </div>
-                              {resource.label && (
-                                <div className="account-row-label">{resource.label}</div>
-                              )}
-                              <div className="resource-path-text">{resource.path}</div>
                             </div>
 
                             <div className="account-row-actions">
@@ -946,6 +1137,8 @@ export function WorkspacesView({
                   onUpdateLink={handleUpdateBrowserLink}
                   onRemoveLink={handleRemoveBrowserLink}
                   onNavigateToAccounts={onNavigateToAccounts}
+                  selectedIds={selectedResourceIds}
+                  onToggleSelect={toggleResourceSelection}
                 />
 
                 <WordTemplateSection
@@ -955,6 +1148,8 @@ export function WorkspacesView({
                   onRemoveTemplate={handleRemoveWordTemplate}
                   onPickDocxFile={() => (api ? api.pickDocxFile() : Promise.resolve(null))}
                   onPickFolder={() => (api ? api.pickFolder() : Promise.resolve(null))}
+                  isSelected={isWordTemplateSelected}
+                  onToggleSelect={() => setWordTemplateSelected((prev) => !prev)}
                 />
               </div>
             )}

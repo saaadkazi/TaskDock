@@ -220,7 +220,7 @@ describe('Phase 5 Workspace & Local Resource Management Workflow', () => {
     expect(fs.existsSync(diskTargets.desktopLnk)).toBe(true);
   });
 
-  it('rejects non-.exe/.lnk desktop app paths and keeps Phase 8+ launch buttons out of configuration phases', async () => {
+  it('rejects non-.exe/.lnk desktop app paths and disables launch buttons on an empty workspace', async () => {
     const user = userEvent.setup();
     const { store } = createIsolatedEnv();
     const ws = store.createWorkspace('Validation Check');
@@ -238,8 +238,9 @@ describe('Phase 5 Workspace & Local Resource Management Workflow', () => {
       await screen.findByRole('heading', { level: 2, name: 'Validation Check' })
     ).toBeInTheDocument();
 
-    // No Phase 8+ Open All / Open Selected launch buttons yet
-    expect(screen.queryByRole('button', { name: /open all|open selected/i })).toBeNull();
+    // Phase 11 launch buttons are present and disabled when the workspace has 0 items
+    expect(screen.getByRole('button', { name: 'Open All' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open Selected' })).toBeDisabled();
 
     // Attempt to save unsupported desktop app extension (.bat)
     await user.click(screen.getByRole('button', { name: 'Add Desktop App (.exe / .lnk)' }));

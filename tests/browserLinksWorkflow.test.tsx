@@ -81,11 +81,12 @@ describe('Phase 6 Unified Browser-Link Configuration & Account Assignment', () =
 
     await user.click(await screen.findByRole('button', { name: 'Add Browser Link' }));
 
-    // No separate website/app selector, no password inputs, no launch buttons
+    // No separate website/app selector, no password inputs, no direct <a> bypass links
     expect(container.querySelectorAll('select')).toHaveLength(1);
     expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
     expect(container.querySelectorAll('a')).toHaveLength(0);
-    expect(screen.queryByRole('button', { name: /open all|open selected|launch/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open All' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open Selected' })).toBeDisabled();
 
     // Attempt to save a public link without selecting an account -> rejected clearly
     await user.type(screen.getByLabelText('Browser URL'), 'https://docs.python.org/3/');
