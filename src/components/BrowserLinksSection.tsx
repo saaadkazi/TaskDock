@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 import type { AccountSummary } from '../../shared/accountsApi';
 import type { BrowserLinkResource, WorkspaceResourceInput } from '../../shared/types';
 import { validateResourceInput } from '../../shared/validation';
+import { IconEdit, IconGlobe, IconPlus, IconTrash } from './Icons';
+import { ModalDialog } from './ModalDialog';
 
 interface BrowserLinksSectionProps {
   workspaceName: string;
@@ -17,6 +19,18 @@ interface BrowserLinksSectionProps {
   onNavigateToAccounts?: () => void;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (resourceId: string) => void;
+}
+
+function getLinkPrimaryTitle(link: BrowserLinkResource): string {
+  if (link.label && link.label.trim().length > 0) {
+    return link.label.trim();
+  }
+  try {
+    const parsed = new URL(link.url);
+    return parsed.hostname.replace(/^www\./i, '');
+  } catch {
+    return link.url;
+  }
 }
 
 export function BrowserLinksSection({
@@ -102,17 +116,17 @@ export function BrowserLinksSection({
 
   return (
     <div className="panel-card">
-      <div className="resource-toolbar resource-toolbar-row">
+      <div className="section-toolbar">
         <div>
           <h3 className="list-section-title">Browser Links (Chrome)</h3>
-          <p className="form-hint">
-            Paste any browser URL and assign one of your configured Chrome account profiles. Every
-            saved link requires an assigned account/profile.
+          <p className="section-subtitle">
+            Every saved link opens in its assigned Google Chrome profile session.
           </p>
         </div>
 
-        {hasAccounts && !isFormOpen && (
+        {hasAccounts && (
           <button type="button" className="btn btn-secondary" onClick={openAddForm}>
+            <IconPlus size={14} />
             Add Browser Link
           </button>
         )}
@@ -129,7 +143,7 @@ export function BrowserLinksSection({
               default profile.
             </p>
             {onNavigateToAccounts && (
-              <div className="form-actions">
+              <div className="form-actions form-actions-start">
                 <button type="button" className="btn btn-primary" onClick={onNavigateToAccounts}>
                   Go to Account Setup
                 </button>
@@ -139,94 +153,6 @@ export function BrowserLinksSection({
         </div>
       )}
 
-      {isFormOpen && hasAccounts && (
-        <form className="subform-card form-card" onSubmit={handleSubmit} noValidate>
-          <div className="subform-header">
-            <h4 className="panel-card-title">
-              {editingLinkId ? 'Edit Browser Link' : 'Add Browser Link'}
-            </h4>
-            <span className="meta-pill meta-pill-accent">Assigned Chrome Profile Required</span>
-          </div>
-
-          {formError && (
-            <div className="notice-banner notice-banner-compact" role="alert">
-              <p className="notice-banner-text">{formError}</p>
-            </div>
-          )}
-
-          <div className="form-field">
-            <label htmlFor="browser-link-url" className="form-label">
-              Browser URL
-            </label>
-            <input
-              id="browser-link-url"
-              name="browserUrl"
-              type="text"
-              className="form-input"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="Paste full web link URL"
-              autoComplete="off"
-              required
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="browser-link-account" className="form-label">
-              Assigned account / Chrome profile
-            </label>
-            <select
-              id="browser-link-account"
-              name="accountId"
-              className="form-input"
-              value={accountIdInput}
-              onChange={(e) => setAccountIdInput(e.target.value)}
-              required
-            >
-              <option value="">-- Select a configured account / Chrome profile --</option>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.label} ({acc.chromeProfileDirectory})
-                </option>
-              ))}
-            </select>
-            <span className="form-hint">
-              Required for every link, including links that do not require sign-in.
-            </span>
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="browser-link-label" className="form-label">
-              Display label (optional)
-            </label>
-            <input
-              id="browser-link-label"
-              name="browserLinkLabel"
-              type="text"
-              className="form-input"
-              value={labelInput}
-              onChange={(e) => setLabelInput(e.target.value)}
-              placeholder="Optional friendly label for this link"
-              autoComplete="off"
-            />
-          </div>
-
-          <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Saving...' : editingLinkId ? 'Save Link Changes' : 'Save Link'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={closeForm}
-              disabled={submitting}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
       {links.length === 0 ? (
         hasAccounts ? (
           <div className="inline-empty-box" role="status">
@@ -234,7 +160,7 @@ export function BrowserLinksSection({
           </div>
         ) : null
       ) : (
-        <ul className="account-list resource-list" aria-label="Workspace browser links">
+        <ul className="resource-list" aria-label="Workspace browser links">
           {links.map((link) => {
             const assignedAccount = accountById.get(link.accountId);
             const isChecked = selectedIds ? selectedIds.has(link.id) : false;
@@ -253,8 +179,12 @@ export function BrowserLinksSection({
                       aria-label={`Select ${link.label ?? link.url} for Open Selected`}
                     />
                   )}
-                  <div className="account-row-main">
-                    <div className="resource-row-header">
+                  <div className="resource-type-icon">
+                    <IconGlobe size={16} />
+                  </div>
+                  <div className="resource-row-content">
+                    <div className="resource-row-top">
+                      <span className="resource-primary-title">{getLinkPrimaryTitle(link)}</span>
                       <span className="meta-pill">Browser Link</span>
                       <span className="meta-pill meta-pill-accent">
                         {assignedAccount
@@ -262,23 +192,25 @@ export function BrowserLinksSection({
                           : `Unresolved account (${link.accountId})`}
                       </span>
                     </div>
-                    {link.label && <div className="account-row-label">{link.label}</div>}
-                    <div className="resource-path-text">{link.url}</div>
+                    <div className="resource-path-line" title={link.url}>
+                      {link.url}
+                    </div>
                   </div>
                 </div>
 
-                <div className="account-row-actions">
+                <div className="row-actions">
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn-ghost btn-sm"
                     onClick={() => openEditForm(link)}
                     disabled={!hasAccounts}
                   >
+                    <IconEdit size={13} />
                     Edit
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn-caution btn-sm"
                     onClick={() => {
                       if (editingLinkId === link.id) {
                         closeForm();
@@ -286,6 +218,7 @@ export function BrowserLinksSection({
                       void onRemoveLink(link);
                     }}
                   >
+                    <IconTrash size={13} />
                     Remove
                   </button>
                 </div>
@@ -293,6 +226,94 @@ export function BrowserLinksSection({
             );
           })}
         </ul>
+      )}
+
+      {isFormOpen && hasAccounts && (
+        <ModalDialog
+          title={editingLinkId ? 'Edit Browser Link' : 'Add Browser Link'}
+          badge="Assigned Chrome Profile Required"
+          onClose={closeForm}
+          disableClose={submitting}
+        >
+          <form className="form-card" onSubmit={handleSubmit} noValidate>
+            {formError && (
+              <div className="notice-banner notice-banner-compact" role="alert">
+                <p className="notice-banner-text">{formError}</p>
+              </div>
+            )}
+
+            <div className="form-field">
+              <label htmlFor="browser-link-url" className="form-label">
+                Browser URL
+              </label>
+              <input
+                id="browser-link-url"
+                name="browserUrl"
+                type="text"
+                className="form-input"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="Paste full web link URL"
+                autoComplete="off"
+                required
+              />
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="browser-link-account" className="form-label">
+                Assigned account / Chrome profile
+              </label>
+              <select
+                id="browser-link-account"
+                name="accountId"
+                className="form-input"
+                value={accountIdInput}
+                onChange={(e) => setAccountIdInput(e.target.value)}
+                required
+              >
+                <option value="">-- Select a configured account / Chrome profile --</option>
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.label} ({acc.chromeProfileDirectory})
+                  </option>
+                ))}
+              </select>
+              <span className="form-hint">
+                Required for every link, including links that do not require sign-in.
+              </span>
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="browser-link-label" className="form-label">
+                Display label (optional)
+              </label>
+              <input
+                id="browser-link-label"
+                name="browserLinkLabel"
+                type="text"
+                className="form-input"
+                value={labelInput}
+                onChange={(e) => setLabelInput(e.target.value)}
+                placeholder="Optional friendly label for this link"
+                autoComplete="off"
+              />
+            </div>
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={closeForm}
+                disabled={submitting}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? 'Saving...' : editingLinkId ? 'Save Link Changes' : 'Save Link'}
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
       )}
     </div>
   );

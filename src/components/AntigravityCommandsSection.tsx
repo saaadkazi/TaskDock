@@ -6,6 +6,8 @@ import type {
   WorkspaceResourceInput
 } from '../../shared/types';
 import { validateResourceInput } from '../../shared/validation';
+import { IconEdit, IconPlus, IconPuzzle, IconTerminal, IconTrash } from './Icons';
+import { ModalDialog } from './ModalDialog';
 
 interface AntigravityCommandsSectionProps {
   workspaceName: string;
@@ -133,17 +135,18 @@ export function AntigravityCommandsSection({
 
   return (
     <div className="panel-card">
-      <div className="resource-toolbar resource-toolbar-row">
+      <div className="section-toolbar">
         <div>
           <h3 className="list-section-title">Antigravity Integrated-Terminal Commands</h3>
-          <p className="form-hint">
-            Configure commands to run in separate visible integrated-terminal tabs inside the
-            matching Antigravity IDE window. User project folders are never modified.
+          <p className="section-subtitle">
+            Runs each command in its own visible Antigravity IDE terminal tab without modifying
+            project folders.
           </p>
         </div>
 
-        {hasAntigravityFolders && !isFormOpen && (
+        {hasAntigravityFolders && (
           <button type="button" className="btn btn-secondary" onClick={openAddForm}>
+            <IconPlus size={14} />
             Add Terminal Command
           </button>
         )}
@@ -152,7 +155,8 @@ export function AntigravityCommandsSection({
       {companionStatus && (
         <div className="companion-status-card" aria-label="Antigravity Companion Extension">
           <div className="companion-status-main">
-            <div className="resource-row-header">
+            <div className="resource-row-top">
+              <IconPuzzle size={15} />
               <span
                 className={
                   companionStatus.installed
@@ -164,25 +168,23 @@ export function AntigravityCommandsSection({
                   ? 'Companion Extension Installed'
                   : 'Companion Extension Not Installed'}
               </span>
-              <span className="resource-target-note">
-                First-party local extension ({companionStatus.extensionId})
-              </span>
+              <span className="form-hint">{companionStatus.extensionId}</span>
             </div>
             <p className="form-hint">
               {companionStatus.installed
-                ? 'Installed in your existing Antigravity IDE. Respects Workspace Trust and never modifies project folders. You can uninstall it at any time.'
+                ? 'Active in your existing Antigravity IDE. Respects Workspace Trust and never modifies project folders.'
                 : companionStatus.antigravityInstalled
-                  ? 'Required to open and run integrated terminals inside Antigravity IDE without modifying project folders or falling back to PowerShell/CMD.'
+                  ? 'Install the first-party companion extension to run commands inside Antigravity IDE terminals (no external shell fallback).'
                   : 'Antigravity IDE installation was not detected on this PC.'}
             </p>
           </div>
 
-          <div className="account-row-actions">
+          <div className="row-actions">
             {companionStatus.installed ? (
               onUninstallCompanion && (
                 <button
                   type="button"
-                  className="btn btn-secondary"
+                  className="btn btn-secondary btn-sm"
                   onClick={() => void onUninstallCompanion()}
                   disabled={companionBusy}
                 >
@@ -194,7 +196,7 @@ export function AntigravityCommandsSection({
               companionStatus.antigravityInstalled && (
                 <button
                   type="button"
-                  className="btn btn-secondary"
+                  className="btn btn-primary btn-sm"
                   onClick={() => void onInstallCompanion()}
                   disabled={companionBusy || !companionStatus.bundledVsixAvailable}
                 >
@@ -240,121 +242,9 @@ export function AntigravityCommandsSection({
 
       {!hasAntigravityFolders && (
         <div className="inline-empty-box" role="status">
-          Add an Antigravity Project Folder to &ldquo;{workspaceName}&rdquo; first before adding
-          Antigravity integrated-terminal commands.
+          Add an Antigravity Project Folder in the Local Items tab for &ldquo;{workspaceName}
+          &rdquo; first before adding integrated-terminal commands.
         </div>
-      )}
-
-      {isFormOpen && hasAntigravityFolders && (
-        <form className="subform-card form-card" onSubmit={handleSubmit} noValidate>
-          <div className="subform-header">
-            <h4 className="panel-card-title">
-              {editingCommandId ? 'Edit Terminal Command' : 'Add Antigravity Terminal Command'}
-            </h4>
-            <span className="meta-pill meta-pill-accent">Runs in Antigravity Integrated Terminal</span>
-          </div>
-
-          {formError && (
-            <div className="notice-banner notice-banner-compact" role="alert">
-              <p className="notice-banner-text">{formError}</p>
-            </div>
-          )}
-
-          <div className="form-field">
-            <label htmlFor="agy-cmd-label" className="form-label">
-              Command label
-            </label>
-            <input
-              id="agy-cmd-label"
-              name="commandLabel"
-              type="text"
-              className="form-input"
-              value={labelInput}
-              onChange={(e) => setLabelInput(e.target.value)}
-              placeholder="Name for this integrated terminal tab"
-              autoComplete="off"
-              required
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="agy-cmd-project" className="form-label">
-              Associated Antigravity project folder
-            </label>
-            <select
-              id="agy-cmd-project"
-              name="antigravityFolderId"
-              className="form-input"
-              value={folderIdInput}
-              onChange={(e) => setFolderIdInput(e.target.value)}
-              required
-            >
-              <option value="">-- Select an Antigravity project folder --</option>
-              {antigravityFolders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folder.label ? `${folder.label} (${folder.path})` : folder.path}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="agy-cmd-cwd" className="form-label">
-              Working folder
-            </label>
-            <div className="input-with-button">
-              <input
-                id="agy-cmd-cwd"
-                name="workingFolder"
-                type="text"
-                className="form-input"
-                value={workingFolderInput}
-                onChange={(e) => setWorkingFolderInput(e.target.value)}
-                placeholder="Select the working folder for this command"
-                autoComplete="off"
-                required
-              />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void handleBrowseWorkingFolder()}
-              >
-                Browse Folder...
-              </button>
-            </div>
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="agy-cmd-text" className="form-label">
-              Command
-            </label>
-            <input
-              id="agy-cmd-text"
-              name="commandString"
-              type="text"
-              className="form-input"
-              value={commandInput}
-              onChange={(e) => setCommandInput(e.target.value)}
-              placeholder="Enter the command to execute in this integrated terminal"
-              autoComplete="off"
-              required
-            />
-          </div>
-
-          <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Saving...' : editingCommandId ? 'Save Command Changes' : 'Save Command'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={closeForm}
-              disabled={submitting}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
       )}
 
       {hasAntigravityFolders &&
@@ -364,7 +254,7 @@ export function AntigravityCommandsSection({
           </div>
         ) : (
           <ul
-            className="account-list resource-list"
+            className="resource-list"
             aria-label="Workspace Antigravity terminal commands"
           >
             {commands.map((cmd) => {
@@ -385,33 +275,44 @@ export function AntigravityCommandsSection({
                         aria-label={`Select ${cmd.label} for Open Selected`}
                       />
                     )}
-                    <div className="account-row-main">
-                      <div className="resource-row-header">
+                    <div className="resource-type-icon resource-type-icon-accent">
+                      <IconTerminal size={16} />
+                    </div>
+                    <div className="resource-row-content">
+                      <div className="resource-row-top">
+                        <span className="resource-primary-title">{cmd.label}</span>
                         <span className="meta-pill meta-pill-accent">Antigravity Terminal</span>
                         <span className="meta-pill">
                           Project:{' '}
-                          {linkedFolder ? (linkedFolder.label ?? linkedFolder.path) : cmd.antigravityFolderId}
+                          {linkedFolder
+                            ? (linkedFolder.label ?? linkedFolder.path)
+                            : cmd.antigravityFolderId}
                         </span>
                       </div>
-                      <div className="account-row-label">{cmd.label}</div>
                       <div className="command-code-line">
-                        <code>{cmd.command}</code>
+                        <code title={cmd.command}>{cmd.command}</code>
                       </div>
-                      <div className="resource-path-text">Working folder: {cmd.workingFolder}</div>
+                      <div
+                        className="resource-path-line"
+                        title={cmd.workingFolder}
+                      >
+                        Working folder: {cmd.workingFolder}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="account-row-actions">
+                  <div className="row-actions">
                     <button
                       type="button"
-                      className="btn btn-secondary"
+                      className="btn btn-ghost btn-sm"
                       onClick={() => openEditForm(cmd)}
                     >
+                      <IconEdit size={13} />
                       Edit
                     </button>
                     <button
                       type="button"
-                      className="btn btn-secondary"
+                      className="btn btn-caution btn-sm"
                       onClick={() => {
                         if (editingCommandId === cmd.id) {
                           closeForm();
@@ -419,6 +320,7 @@ export function AntigravityCommandsSection({
                         void onRemoveCommand(cmd);
                       }}
                     >
+                      <IconTrash size={13} />
                       Remove
                     </button>
                   </div>
@@ -427,6 +329,122 @@ export function AntigravityCommandsSection({
             })}
           </ul>
         ))}
+
+      {isFormOpen && hasAntigravityFolders && (
+        <ModalDialog
+          title={editingCommandId ? 'Edit Terminal Command' : 'Add Antigravity Terminal Command'}
+          badge="Antigravity Integrated Terminal"
+          onClose={closeForm}
+          disableClose={submitting}
+        >
+          <form className="form-card" onSubmit={handleSubmit} noValidate>
+            {formError && (
+              <div className="notice-banner notice-banner-compact" role="alert">
+                <p className="notice-banner-text">{formError}</p>
+              </div>
+            )}
+
+            <div className="form-field">
+              <label htmlFor="agy-cmd-label" className="form-label">
+                Command label
+              </label>
+              <input
+                id="agy-cmd-label"
+                name="commandLabel"
+                type="text"
+                className="form-input"
+                value={labelInput}
+                onChange={(e) => setLabelInput(e.target.value)}
+                placeholder="Name for this integrated terminal tab"
+                autoComplete="off"
+                required
+              />
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="agy-cmd-project" className="form-label">
+                Associated Antigravity project folder
+              </label>
+              <select
+                id="agy-cmd-project"
+                name="antigravityFolderId"
+                className="form-input"
+                value={folderIdInput}
+                onChange={(e) => setFolderIdInput(e.target.value)}
+                required
+              >
+                <option value="">-- Select an Antigravity project folder --</option>
+                {antigravityFolders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folder.label ? `${folder.label} (${folder.path})` : folder.path}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="agy-cmd-cwd" className="form-label">
+                Working folder
+              </label>
+              <div className="input-with-button">
+                <input
+                  id="agy-cmd-cwd"
+                  name="workingFolder"
+                  type="text"
+                  className="form-input"
+                  value={workingFolderInput}
+                  onChange={(e) => setWorkingFolderInput(e.target.value)}
+                  placeholder="Select the working folder for this command"
+                  autoComplete="off"
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleBrowseWorkingFolder()}
+                >
+                  Browse Folder...
+                </button>
+              </div>
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="agy-cmd-text" className="form-label">
+                Command
+              </label>
+              <input
+                id="agy-cmd-text"
+                name="commandString"
+                type="text"
+                className="form-input"
+                value={commandInput}
+                onChange={(e) => setCommandInput(e.target.value)}
+                placeholder="Enter the command to execute in this integrated terminal"
+                autoComplete="off"
+                required
+              />
+            </div>
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={closeForm}
+                disabled={submitting}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting
+                  ? 'Saving...'
+                  : editingCommandId
+                    ? 'Save Command Changes'
+                    : 'Save Command'}
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
+      )}
     </div>
   );
 }

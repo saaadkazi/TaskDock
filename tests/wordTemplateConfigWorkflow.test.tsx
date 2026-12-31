@@ -74,6 +74,7 @@ describe('Phase 7 Optional .docx Word Template Configuration Workflow', () => {
     const { unmount } = render(<WorkspacesView workspacesApi={api} />);
 
     // Starts with 0 Word template configured
+    await user.click(await screen.findByRole('tab', { name: /Word Template/i }));
     expect(
       await screen.findByText(/No Word template configured for this workspace/i)
     ).toBeInTheDocument();
@@ -98,6 +99,7 @@ describe('Phase 7 Optional .docx Word Template Configuration Workflow', () => {
     expect(screen.getByText('LabReport.docx')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save Word Template' }));
 
+    await user.click(await screen.findByRole('tab', { name: /Word Template/i }));
     expect(await screen.findByText('Custom name (LabReport.docx)')).toBeInTheDocument();
 
     // Phase 7 must NOT copy or generate any Word documents yet
@@ -117,6 +119,7 @@ describe('Phase 7 Optional .docx Word Template Configuration Workflow', () => {
       />
     );
 
+    await user.click(await screen.findByRole('tab', { name: /Word Template/i }));
     expect(await screen.findByText('Custom name (LabReport.docx)')).toBeInTheDocument();
     expect(screen.getByText(masterDocxPath)).toBeInTheDocument();
     expect(screen.getByText(destinationFolder)).toBeInTheDocument();
@@ -138,6 +141,7 @@ describe('Phase 7 Optional .docx Word Template Configuration Workflow', () => {
 
     render(<WorkspacesView workspacesApi={api} />);
 
+    await user.click(await screen.findByRole('tab', { name: /Word Template/i }));
     await user.click(await screen.findByRole('button', { name: 'Add Word Template' }));
 
     // Reject .dotx master file
@@ -201,6 +205,7 @@ describe('Phase 7 Optional .docx Word Template Configuration Workflow', () => {
 
     render(<WorkspacesView workspacesApi={api} />);
 
+    await user.click(await screen.findByRole('tab', { name: /Word Template/i }));
     await user.click(await screen.findByRole('button', { name: 'Remove Template' }));
 
     expect(

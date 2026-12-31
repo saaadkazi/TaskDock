@@ -261,6 +261,7 @@ describe('Phase 12 End-to-End Integration & Edge-Case Hardening', () => {
     ).toBeInTheDocument();
 
     // Open Selected WITHOUT Word template checked -> still only 2 generated files
+    await user.click(screen.getByRole('tab', { name: /Browser Links/i }));
     await user.click(screen.getByLabelText('Select Docs Link for Open Selected'));
     await user.click(screen.getByRole('button', { name: 'Open Selected (1)' }));
     const results3 = await screen.findByRole('status', { name: 'Launch Results' });
@@ -268,6 +269,7 @@ describe('Phase 12 End-to-End Integration & Edge-Case Hardening', () => {
     expect(fs.readdirSync(env.paths.destFolder)).toHaveLength(2);
 
     // Open Selected WITH Word template checked -> creates (3)
+    await user.click(screen.getByRole('tab', { name: /Word Template/i }));
     await user.click(screen.getByLabelText('Select Word template for Open Selected'));
     await user.click(screen.getByRole('button', { name: 'Open Selected (2)' }));
     const results4 = await screen.findByRole('status', { name: 'Launch Results' });
@@ -387,7 +389,7 @@ describe('Phase 12 End-to-End Integration & Edge-Case Hardening', () => {
 
     // 1. Account deletion blocked while referenced by Assigned Link
     await user.click(screen.getByRole('button', { name: 'Account Setup' }));
-    const accountList = await screen.findByRole('list');
+    const accountList = await screen.findByRole('list', { name: 'Saved accounts' });
     const oldAccRow = within(accountList)
       .getAllByRole('listitem')
       .find((li) => li.textContent?.includes('old@gmail.com'))!;
@@ -400,6 +402,7 @@ describe('Phase 12 End-to-End Integration & Edge-Case Hardening', () => {
 
     // 2. Reassign link to new@gmail.com in Workspaces, then delete old@gmail.com cleanly
     await user.click(screen.getByRole('button', { name: 'Workspaces' }));
+    await user.click(await screen.findByRole('tab', { name: /Browser Links/i }));
     const linksList = await screen.findByRole('list', { name: 'Workspace browser links' });
     await user.click(within(linksList).getByRole('button', { name: 'Edit' }));
     await user.selectOptions(
@@ -410,7 +413,7 @@ describe('Phase 12 End-to-End Integration & Edge-Case Hardening', () => {
     expect(await screen.findByText(/new@gmail\.com \(Profile 1\)/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Account Setup' }));
-    const refreshedAccList = await screen.findByRole('list');
+    const refreshedAccList = await screen.findByRole('list', { name: 'Saved accounts' });
     const oldAccRowAfter = within(refreshedAccList)
       .getAllByRole('listitem')
       .find((li) => li.textContent?.includes('old@gmail.com'))!;

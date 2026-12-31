@@ -1,45 +1,61 @@
-/* TaskDock Light/White Visual Tokens
- * Confirmed Scope Rule: Clean light/white Windows 11 desktop aesthetic.
- * Strictly NO dark theme and NO red theme/accent.
+/* TaskDock Light Visual System — Dark Charcoal/Navy Accent
+ * Strictly light theme (no dark theme, no dark page backgrounds, no red).
+ * Dark charcoal/navy is reserved for primary actions, selected indicators, and text accents.
  */
 :root {
   color-scheme: light;
 
-  /* Surfaces */
+  /* Light Surfaces */
   --bg-canvas: #ffffff;
-  --bg-sidebar: #f6f8fa;
+  --bg-app-tint: #f8fafc;
+  --bg-sidebar: #f3f5f8;
   --bg-surface: #ffffff;
   --bg-surface-subtle: #f8fafc;
-  --bg-hover: #eef2f6;
-  --bg-active: #eff6ff;
+  --bg-hover: #edf1f6;
+  --bg-active: #e6ecf4;
 
   /* Borders */
   --border-subtle: #e2e8f0;
   --border-strong: #cbd5e1;
+  --border-focus: #16243b;
 
   /* Typography */
   --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-secondary: #334155;
+  --text-muted: #526075;
 
-  /* Primary Accent (Calm Cobalt Blue — no red accents) */
-  --accent-primary: #2563eb;
-  --accent-primary-hover: #1d4ed8;
-  --accent-primary-soft: #dbeafe;
+  /* Primary Accent: Premium Dark Charcoal / Navy (no red accents) */
+  --accent-primary: #16243b;
+  --accent-primary-hover: #233757;
+  --accent-primary-active: #0d1727;
+  --accent-primary-soft: #cbd5e1;
+  --accent-tint: #eef2f7;
+  --accent-ring: 0 0 0 3px rgba(22, 36, 59, 0.14);
+  --accent-ring-subtle: 0 0 0 2px rgba(22, 36, 59, 0.1);
 
-  /* Status Tokens (Calm non-red styling for notices & success) */
+  /* Status Tokens (Calm non-red amber & emerald) */
   --status-notice-bg: #fffbeb;
-  --status-notice-border: #fcd34d;
-  --status-notice-text: #92400e;
+  --status-notice-border: #f59e0b;
+  --status-notice-border-soft: #fde68a;
+  --status-notice-text: #854d0e;
 
   --status-success-bg: #f0fdf4;
-  --status-success-border: #bbf7d0;
+  --status-success-border: #86efac;
   --status-success-text: #166534;
 
-  /* Typography & Radii */
+  /* Typography, Radii & Elevation */
   --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --radius-sm: 6px;
+  --font-mono: 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+  --radius-xs: 5px;
+  --radius-sm: 7px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-dialog: 0 20px 44px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08);
+
+  /* Motion */
+  --ease-ui: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 140ms;
+  --duration-base: 180ms;
 }

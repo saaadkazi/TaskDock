@@ -166,6 +166,7 @@ describe('Phase 11 Workspace Launch UI Integration', () => {
     ).toBeGreaterThanOrEqual(1);
 
     // 2. Open Selected with ONLY Guide Link checked (Word template NOT checked) -> no new .docx file
+    await user.click(screen.getByRole('tab', { name: /Browser Links/i }));
     await user.click(screen.getByLabelText('Select Guide Link for Open Selected'));
     const openSelectedOne = screen.getByRole('button', { name: 'Open Selected (1)' });
     expect(openSelectedOne).toBeEnabled();
@@ -176,8 +177,12 @@ describe('Phase 11 Workspace Launch UI Integration', () => {
     expect(within(selectedPanel1).queryByText(/Created Word document/)).toBeNull();
     expect(fs.readdirSync(paths.outputFolder)).toEqual(['LabReport.docx']);
 
-    // 3. Also check Word template and click Open Selected -> creates LabReport (2).docx
+    // 3. Switch to Word Template tab — previous selection persists (1 of 5 selected); check Word template too -> creates LabReport (2).docx
+    await user.click(screen.getByRole('tab', { name: /Word Template/i }));
+    expect(screen.getByRole('button', { name: 'Open Selected (1)' })).toBeEnabled();
+    expect(screen.getByText('1 of 5 selected')).toBeInTheDocument();
     await user.click(screen.getByLabelText('Select Word template for Open Selected'));
+    expect(screen.getByText('2 of 5 selected')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Open Selected (2)' }));
 
     const selectedPanel2 = await screen.findByRole('status', { name: 'Launch Results' });
@@ -190,6 +195,13 @@ describe('Phase 11 Workspace Launch UI Integration', () => {
       'LabReport.docx'
     ]);
     expect(shellOpened).toEqual([paths.localFile]);
+
+    // 4. Switch back to Local Items tab -> selection across Browser Links + Word Template persists
+    await user.click(screen.getByRole('tab', { name: /Local Items/i }));
+    expect(screen.getByRole('button', { name: 'Open Selected (2)' })).toBeEnabled();
+    await user.click(screen.getByLabelText('Select Study Folder for Open Selected'));
+    expect(screen.getByRole('button', { name: 'Open Selected (3)' })).toBeEnabled();
+    expect(screen.getByText('3 of 5 selected')).toBeInTheDocument();
   });
 
   it('displays partial-failure results cleanly and highlights saved Word file path when Word fails to open', async () => {

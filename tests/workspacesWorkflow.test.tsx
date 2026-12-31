@@ -132,10 +132,10 @@ describe('Phase 5 Workspace & Local Resource Management Workflow', () => {
     expect(within(itemsList).getByText('Antigravity IDE Project')).toBeInTheDocument();
     expect(within(itemsList).getByText('Local File')).toBeInTheDocument();
     expect(within(itemsList).getByText('Desktop App (.exe / .lnk)')).toBeInTheDocument();
-    expect(within(itemsList).getByText('Opens in Windows File Explorer')).toBeInTheDocument();
+    expect(within(itemsList).getAllByTitle('Opens in Windows File Explorer').length).toBeGreaterThanOrEqual(1);
     expect(
-      within(itemsList).getByText('Opens in Antigravity IDE (new window)')
-    ).toBeInTheDocument();
+      within(itemsList).getAllByTitle('Opens in Antigravity IDE (new window)').length
+    ).toBeGreaterThanOrEqual(1);
 
     // Edit desktop app to a .lnk shortcut and add a label
     const appRow = within(itemsList)

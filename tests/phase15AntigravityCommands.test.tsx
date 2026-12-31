@@ -487,6 +487,7 @@ describe('Phase 15 — Antigravity Integrated-Terminal Commands & Companion Exte
       />
     );
 
+    await user.click(await screen.findByRole('tab', { name: /Antigravity Commands/i }));
     expect(await screen.findByText('Companion Extension Not Installed')).toBeInTheDocument();
 
     // Explicitly install companion extension

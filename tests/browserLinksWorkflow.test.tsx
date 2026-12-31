@@ -54,6 +54,7 @@ describe('Phase 6 Unified Browser-Link Configuration & Account Assignment', () =
       />
     );
 
+    await user.click(await screen.findByRole('tab', { name: /Browser Links/i }));
     expect(await screen.findByText('Account setup required first')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add Browser Link' })).toBeNull();
 
@@ -79,6 +80,7 @@ describe('Phase 6 Unified Browser-Link Configuration & Account Assignment', () =
       />
     );
 
+    await user.click(await screen.findByRole('tab', { name: /Browser Links/i }));
     await user.click(await screen.findByRole('button', { name: 'Add Browser Link' }));
 
     // No separate website/app selector, no password inputs, no direct <a> bypass links
@@ -102,6 +104,7 @@ describe('Phase 6 Unified Browser-Link Configuration & Account Assignment', () =
     await user.type(screen.getByLabelText('Display label (optional)'), 'Python Docs');
     await user.click(screen.getByRole('button', { name: 'Save Link' }));
 
+    await user.click(await screen.findByRole('tab', { name: /Browser Links/i }));
     const linksList = await screen.findByRole('list', { name: 'Workspace browser links' });
     expect(within(linksList).getByText('Python Docs')).toBeInTheDocument();
     expect(within(linksList).getByText('https://docs.python.org/3/')).toBeInTheDocument();
@@ -130,6 +133,7 @@ describe('Phase 6 Unified Browser-Link Configuration & Account Assignment', () =
       />
     );
 
+    await user.click(await screen.findByRole('tab', { name: /Browser Links/i }));
     const persistedLinks = await screen.findByRole('list', { name: 'Workspace browser links' });
     expect(within(persistedLinks).getAllByRole('listitem')).toHaveLength(2);
     expect(within(persistedLinks).getByText('Python Docs')).toBeInTheDocument();
@@ -171,6 +175,7 @@ describe('Phase 6 Unified Browser-Link Configuration & Account Assignment', () =
         accountsApi={createAccountHandlers(store)}
       />
     );
+    await user.click(await screen.findByRole('tab', { name: /Browser Links/i }));
     const linksList = await screen.findByRole('list', { name: 'Workspace browser links' });
     await user.click(within(linksList).getByRole('button', { name: 'Edit' }));
     await user.selectOptions(
@@ -201,6 +206,7 @@ describe('Phase 6 Unified Browser-Link Configuration & Account Assignment', () =
         accountsApi={createAccountHandlers(restartedStore)}
       />
     );
+    await user.click(await screen.findByRole('tab', { name: /Browser Links/i }));
     const linksList2 = await screen.findByRole('list', { name: 'Workspace browser links' });
     await user.click(within(linksList2).getByRole('button', { name: 'Remove' }));
     expect(

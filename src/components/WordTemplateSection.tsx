@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { WordTemplateConfig, WordTemplateNamingMode } from '../../shared/types';
 import { validateCustomWordOutputName, validateWordTemplate } from '../../shared/validation';
+import { IconEdit, IconPlus, IconTrash, IconWordDoc } from './Icons';
+import { ModalDialog } from './ModalDialog';
 
 interface WordTemplateSectionProps {
   wordTemplate: WordTemplateConfig | null;
@@ -117,178 +119,31 @@ export function WordTemplateSection({
 
   return (
     <div className="panel-card">
-      <div className="resource-toolbar resource-toolbar-row">
+      <div className="section-toolbar">
         <div>
           <h3 className="list-section-title">Optional Word Template (.docx)</h3>
-          <p className="form-hint">
-            Configure at most one master .docx template for this workspace. Workspaces without a
-            template never create a Word document.
+          <p className="section-subtitle">
+            At most one master .docx per workspace. Master stays unchanged; existing outputs are
+            never overwritten.
           </p>
         </div>
 
-        {!wordTemplate && !isFormOpen && (
+        {!wordTemplate && (
           <button type="button" className="btn btn-secondary" onClick={openAddForm}>
+            <IconPlus size={14} />
             Add Word Template
           </button>
         )}
       </div>
 
-      {isFormOpen && (
-        <form className="subform-card form-card" onSubmit={handleSubmit} noValidate>
-          <div className="subform-header">
-            <h4 className="panel-card-title">
-              {wordTemplate ? 'Edit Word Template' : 'Configure Optional Word Template'}
-            </h4>
-            <span className="meta-pill meta-pill-accent">Master .docx stays unchanged</span>
-          </div>
-
-          {formError && (
-            <div className="notice-banner notice-banner-compact" role="alert">
-              <p className="notice-banner-text">{formError}</p>
-            </div>
-          )}
-
-          <div className="form-field">
-            <label htmlFor="word-master-path" className="form-label">
-              Master .docx template file
-            </label>
-            <div className="input-with-button">
-              <input
-                id="word-master-path"
-                name="masterPath"
-                type="text"
-                className="form-input"
-                value={masterPathInput}
-                onChange={(e) => setMasterPathInput(e.target.value)}
-                placeholder="Select or enter a master .docx file path"
-                autoComplete="off"
-                required
-              />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void handleBrowseMaster()}
-              >
-                Browse .docx...
-              </button>
-            </div>
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="word-destination-folder" className="form-label">
-              Destination folder
-            </label>
-            <div className="input-with-button">
-              <input
-                id="word-destination-folder"
-                name="destinationFolder"
-                type="text"
-                className="form-input"
-                value={destinationFolderInput}
-                onChange={(e) => setDestinationFolderInput(e.target.value)}
-                placeholder="Select or enter the destination folder for generated .docx files"
-                autoComplete="off"
-                required
-              />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void handleBrowseDestination()}
-              >
-                Browse Folder...
-              </button>
-            </div>
-          </div>
-
-          <fieldset className="radio-fieldset">
-            <legend className="form-label">Generated document naming preference</legend>
-            <div className="radio-group">
-              <label className="radio-option">
-                <input
-                  type="radio"
-                  name="wordNamingMode"
-                  value="template_filename"
-                  checked={namingMode === 'template_filename'}
-                  onChange={() => {
-                    setNamingMode('template_filename');
-                    setFormError(null);
-                  }}
-                />
-                <span>Use template filename</span>
-              </label>
-
-              <label className="radio-option">
-                <input
-                  type="radio"
-                  name="wordNamingMode"
-                  value="custom"
-                  checked={namingMode === 'custom'}
-                  onChange={() => {
-                    setNamingMode('custom');
-                    setFormError(null);
-                  }}
-                />
-                <span>Custom output name</span>
-              </label>
-            </div>
-          </fieldset>
-
-          {namingMode === 'custom' && (
-            <div className="form-field">
-              <label htmlFor="word-custom-name" className="form-label">
-                Custom output name
-              </label>
-              <input
-                id="word-custom-name"
-                name="customOutputName"
-                type="text"
-                className="form-input"
-                value={customOutputNameInput}
-                onChange={(e) => {
-                  setCustomOutputNameInput(e.target.value);
-                  setFormError(null);
-                }}
-                placeholder="Enter desired output filename (.docx added automatically if omitted)"
-                autoComplete="off"
-                required
-              />
-              {liveCustomValidation && liveCustomValidation.ok && (
-                <span className="form-hint" role="status">
-                  Output filename will be saved as: <strong>{liveCustomValidation.value}</strong>
-                </span>
-              )}
-              {liveCustomValidation && !liveCustomValidation.ok && !formError && (
-                <div className="notice-banner notice-banner-compact" role="alert">
-                  <p className="notice-banner-text">{liveCustomValidation.error}</p>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Saving...' : 'Save Word Template'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={closeForm}
-              disabled={submitting}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      {!wordTemplate && !isFormOpen && (
+      {!wordTemplate && (
         <div className="inline-empty-box" role="status">
           No Word template configured for this workspace. Workspaces without a template will not
           create a Word document.
         </div>
       )}
 
-      {wordTemplate && !isFormOpen && (
+      {wordTemplate && (
         <div
           className={
             isSelected
@@ -296,7 +151,7 @@ export function WordTemplateSection({
               : 'resource-row word-template-summary'
           }
         >
-          <div className="resource-row-leading">
+          <div className="resource-row-leading resource-row-leading-top">
             {onToggleSelect && (
               <input
                 type="checkbox"
@@ -306,12 +161,17 @@ export function WordTemplateSection({
                 aria-label="Select Word template for Open Selected"
               />
             )}
-            <div className="account-row-main">
-              <div className="resource-row-header">
-                <span className="meta-pill meta-pill-accent">Optional Word Template (.docx)</span>
-                <span className="resource-target-note">
-                  Master file remains unchanged; existing outputs are never overwritten
+            <div className="resource-type-icon resource-type-icon-accent">
+              <IconWordDoc size={16} />
+            </div>
+            <div className="resource-row-content">
+              <div className="resource-row-top">
+                <span className="resource-primary-title">
+                  {wordTemplate.namingMode === 'custom'
+                    ? wordTemplate.customOutputName
+                    : getFileBasename(wordTemplate.masterPath)}
                 </span>
+                <span className="meta-pill meta-pill-accent">Optional Word Template (.docx)</span>
               </div>
 
               <dl className="template-details">
@@ -335,23 +195,173 @@ export function WordTemplateSection({
             </div>
           </div>
 
-          <div className="account-row-actions">
+          <div className="row-actions">
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-ghost btn-sm"
               onClick={() => openEditForm(wordTemplate)}
             >
+              <IconEdit size={13} />
               Edit Template
             </button>
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-caution btn-sm"
               onClick={() => void onRemoveTemplate()}
             >
+              <IconTrash size={13} />
               Remove Template
             </button>
           </div>
         </div>
+      )}
+
+      {isFormOpen && (
+        <ModalDialog
+          title={wordTemplate ? 'Edit Word Template' : 'Configure Optional Word Template'}
+          badge="Master .docx stays unchanged"
+          onClose={closeForm}
+          disableClose={submitting}
+        >
+          <form className="form-card" onSubmit={handleSubmit} noValidate>
+            {formError && (
+              <div className="notice-banner notice-banner-compact" role="alert">
+                <p className="notice-banner-text">{formError}</p>
+              </div>
+            )}
+
+            <div className="form-field">
+              <label htmlFor="word-master-path" className="form-label">
+                Master .docx template file
+              </label>
+              <div className="input-with-button">
+                <input
+                  id="word-master-path"
+                  name="masterPath"
+                  type="text"
+                  className="form-input"
+                  value={masterPathInput}
+                  onChange={(e) => setMasterPathInput(e.target.value)}
+                  placeholder="Select or enter a master .docx file path"
+                  autoComplete="off"
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleBrowseMaster()}
+                >
+                  Browse .docx...
+                </button>
+              </div>
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="word-destination-folder" className="form-label">
+                Destination folder
+              </label>
+              <div className="input-with-button">
+                <input
+                  id="word-destination-folder"
+                  name="destinationFolder"
+                  type="text"
+                  className="form-input"
+                  value={destinationFolderInput}
+                  onChange={(e) => setDestinationFolderInput(e.target.value)}
+                  placeholder="Select or enter the destination folder for generated .docx files"
+                  autoComplete="off"
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleBrowseDestination()}
+                >
+                  Browse Folder...
+                </button>
+              </div>
+            </div>
+
+            <fieldset className="radio-fieldset">
+              <legend className="form-label">Generated document naming preference</legend>
+              <div className="radio-group">
+                <label className="radio-option">
+                  <input
+                    type="radio"
+                    name="wordNamingMode"
+                    value="template_filename"
+                    checked={namingMode === 'template_filename'}
+                    onChange={() => {
+                      setNamingMode('template_filename');
+                      setFormError(null);
+                    }}
+                  />
+                  <span>Use template filename</span>
+                </label>
+
+                <label className="radio-option">
+                  <input
+                    type="radio"
+                    name="wordNamingMode"
+                    value="custom"
+                    checked={namingMode === 'custom'}
+                    onChange={() => {
+                      setNamingMode('custom');
+                      setFormError(null);
+                    }}
+                  />
+                  <span>Custom output name</span>
+                </label>
+              </div>
+            </fieldset>
+
+            {namingMode === 'custom' && (
+              <div className="form-field">
+                <label htmlFor="word-custom-name" className="form-label">
+                  Custom output name
+                </label>
+                <input
+                  id="word-custom-name"
+                  name="customOutputName"
+                  type="text"
+                  className="form-input"
+                  value={customOutputNameInput}
+                  onChange={(e) => {
+                    setCustomOutputNameInput(e.target.value);
+                    setFormError(null);
+                  }}
+                  placeholder="Enter desired output filename (.docx added automatically if omitted)"
+                  autoComplete="off"
+                  required
+                />
+                {liveCustomValidation && liveCustomValidation.ok && (
+                  <span className="form-hint" role="status">
+                    Output filename will be saved as: <strong>{liveCustomValidation.value}</strong>
+                  </span>
+                )}
+                {liveCustomValidation && !liveCustomValidation.ok && !formError && (
+                  <div className="notice-banner notice-banner-compact" role="alert">
+                    <p className="notice-banner-text">{liveCustomValidation.error}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={closeForm}
+                disabled={submitting}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? 'Saving...' : 'Save Word Template'}
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
       )}
     </div>
   );

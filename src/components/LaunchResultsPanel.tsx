@@ -93,7 +93,7 @@ export function LaunchResultsPanel({ summary, onDismiss }: LaunchResultsPanelPro
               }
             >
               <div className="launch-result-main">
-                <div className="resource-row-header">
+                <div className="resource-row-top">
                   <span
                     className={
                       isSuccess

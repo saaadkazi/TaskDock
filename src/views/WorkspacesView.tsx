@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { AccountSummary, AccountsApi } from '../../shared/accountsApi';
 import type { CompanionApi, CompanionExtensionStatus } from '../../shared/companionApi';
 import type {
@@ -27,7 +27,24 @@ import {
 } from '../../shared/validation';
 import { AntigravityCommandsSection } from '../components/AntigravityCommandsSection';
 import { BrowserLinksSection } from '../components/BrowserLinksSection';
+import {
+  IconCheckSquare,
+  IconCodeFolder,
+  IconDesktopApp,
+  IconEdit,
+  IconFile,
+  IconFolder,
+  IconGlobe,
+  IconLayers,
+  IconPlay,
+  IconPlus,
+  IconShortcut,
+  IconTerminal,
+  IconTrash,
+  IconWordDoc
+} from '../components/Icons';
 import { LaunchResultsPanel } from '../components/LaunchResultsPanel';
+import { ModalDialog } from '../components/ModalDialog';
 import { WordTemplateSection } from '../components/WordTemplateSection';
 
 type LocalResource =
@@ -38,13 +55,31 @@ type LocalResource =
 
 type LocalResourceType = LocalResource['type'];
 
+export type WorkspaceSectionTab = 'local' | 'commands' | 'links' | 'word';
+
+export interface ExternalCompanionControl {
+  status: CompanionExtensionStatus | null;
+  busy: boolean;
+  notice: string | null;
+  error: string | null;
+  onInstall?: () => Promise<void>;
+  onUninstall?: () => Promise<void>;
+  onDismissFeedback: () => void;
+}
+
 interface WorkspacesViewProps {
   workspacesApi?: WorkspacesApi;
   accountsApi?: AccountsApi;
   launchApi?: LaunchApi;
   companionApi?: CompanionApi;
+  managedByShell?: boolean;
+  externalSelectedWorkspaceId?: string | null;
   initialSelectedWorkspaceId?: string | null;
   onSelectedWorkspaceChange?: (workspaceId: string | null) => void;
+  onWorkspacesChanged?: (workspaces: Workspace[]) => void;
+  pendingCreateWorkspace?: boolean;
+  onCreateWorkspaceConsumed?: () => void;
+  externalCompanion?: ExternalCompanionControl;
   incomingShortcutEvent?: ShortcutLaunchEvent | null;
   onShortcutEventConsumed?: () => void;
   onNavigateToAccounts?: () => void;
@@ -96,6 +131,8 @@ const RESOURCE_META: Record<LocalResourceType, ResourceMeta> = {
   }
 };
 
+const TAB_ORDER: WorkspaceSectionTab[] = ['local', 'commands', 'links', 'word'];
+
 function isLocalResource(resource: Workspace['resources'][number]): resource is LocalResource {
   return (
     resource.type === 'plain_folder' ||
@@ -105,13 +142,38 @@ function isLocalResource(resource: Workspace['resources'][number]): resource is 
   );
 }
 
+function getPathDisplayName(targetPath: string): string {
+  const cleaned = targetPath.replace(/[\\/]+$/, '');
+  const segments = cleaned.split(/[\\/]/).filter(Boolean);
+  return segments[segments.length - 1] ?? targetPath;
+}
+
+function renderLocalResourceIcon(type: LocalResourceType) {
+  switch (type) {
+    case 'plain_folder':
+      return <IconFolder size={16} />;
+    case 'antigravity_folder':
+      return <IconCodeFolder size={16} />;
+    case 'local_file':
+      return <IconFile size={16} />;
+    case 'desktop_app':
+      return <IconDesktopApp size={16} />;
+  }
+}
+
 export function WorkspacesView({
   workspacesApi,
   accountsApi,
   launchApi,
   companionApi,
+  managedByShell = false,
+  externalSelectedWorkspaceId,
   initialSelectedWorkspaceId = null,
   onSelectedWorkspaceChange,
+  onWorkspacesChanged,
+  pendingCreateWorkspace = false,
+  onCreateWorkspaceConsumed,
+  externalCompanion,
   incomingShortcutEvent = null,
   onShortcutEventConsumed,
   onNavigateToAccounts
@@ -125,14 +187,15 @@ export function WorkspacesView({
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState<boolean>(!resolvedAccountsApi);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(
-    initialSelectedWorkspaceId
+    externalSelectedWorkspaceId ?? initialSelectedWorkspaceId
   );
+  const [activeTab, setActiveTab] = useState<WorkspaceSectionTab>('local');
   const [loading, setLoading] = useState<boolean>(Boolean(api));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Create workspace form
+  // Create workspace modal form
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState<string>('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -144,7 +207,7 @@ export function WorkspacesView({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [confirmingDeleteWorkspace, setConfirmingDeleteWorkspace] = useState<boolean>(false);
 
-  // Local resource add / edit form
+  // Local resource add / edit modal form
   const [resourceFormType, setResourceFormType] = useState<LocalResourceType | null>(null);
   const [editingResourceId, setEditingResourceId] = useState<string | null>(null);
   const [resourcePathInput, setResourcePathInput] = useState<string>('');
@@ -152,7 +215,7 @@ export function WorkspacesView({
   const [resourceFormError, setResourceFormError] = useState<string | null>(null);
   const [submittingResource, setSubmittingResource] = useState<boolean>(false);
 
-  // Launch orchestration & Open Selected state
+  // Launch orchestration & Open Selected state (persists across section tabs!)
   const [selectedResourceIds, setSelectedResourceIds] = useState<Set<string>>(() => new Set());
   const [wordTemplateSelected, setWordTemplateSelected] = useState<boolean>(false);
   const [launchingMode, setLaunchingMode] = useState<'all' | 'selected' | null>(null);
@@ -169,11 +232,14 @@ export function WorkspacesView({
   } | null>(null);
   const [deleteShortcutChecked, setDeleteShortcutChecked] = useState<boolean>(false);
 
-  // Phase 15: Antigravity companion extension status (explicit & reversible)
-  const [companionStatus, setCompanionStatus] = useState<CompanionExtensionStatus | null>(null);
-  const [companionBusy, setCompanionBusy] = useState<boolean>(false);
-  const [companionNotice, setCompanionNotice] = useState<string | null>(null);
-  const [companionError, setCompanionError] = useState<string | null>(null);
+  // Phase 15: Internal fallback companion state when mounted standalone (outside App shell)
+  const [internalCompanionStatus, setInternalCompanionStatus] =
+    useState<CompanionExtensionStatus | null>(null);
+  const [internalCompanionBusy, setInternalCompanionBusy] = useState<boolean>(false);
+  const [internalCompanionNotice, setInternalCompanionNotice] = useState<string | null>(null);
+  const [internalCompanionError, setInternalCompanionError] = useState<string | null>(null);
+
+  const prevExternalIdRef = useRef<string | null | undefined>(externalSelectedWorkspaceId);
 
   const loadWorkspaces = useCallback(
     async (preferredId?: string | null) => {
@@ -186,6 +252,7 @@ export function WorkspacesView({
       const result = await api.list();
       if (result.ok) {
         setWorkspaces(result.value);
+        onWorkspacesChanged?.(result.value);
         setSelectedWorkspaceId((current) => {
           const targetId = preferredId !== undefined ? preferredId : current;
           if (targetId && result.value.some((ws) => ws.id === targetId)) {
@@ -198,7 +265,7 @@ export function WorkspacesView({
       }
       setLoading(false);
     },
-    [api]
+    [api, onWorkspacesChanged]
   );
 
   const loadAccounts = useCallback(async () => {
@@ -213,25 +280,72 @@ export function WorkspacesView({
     setAccountsLoaded(true);
   }, [resolvedAccountsApi]);
 
-  const loadCompanionStatus = useCallback(async () => {
-    if (!resolvedCompanionApi) {
+  const loadInternalCompanionStatus = useCallback(async () => {
+    if (externalCompanion || !resolvedCompanionApi) {
       return;
     }
     const res = await resolvedCompanionApi.getStatus();
     if (res.ok) {
-      setCompanionStatus(res.value);
+      setInternalCompanionStatus(res.value);
     }
-  }, [resolvedCompanionApi]);
+  }, [externalCompanion, resolvedCompanionApi]);
 
   useEffect(() => {
     void loadWorkspaces();
     void loadAccounts();
-    void loadCompanionStatus();
-  }, [loadWorkspaces, loadAccounts, loadCompanionStatus]);
+    void loadInternalCompanionStatus();
+  }, [loadWorkspaces, loadAccounts, loadInternalCompanionStatus]);
 
   useEffect(() => {
     onSelectedWorkspaceChange?.(selectedWorkspaceId);
   }, [selectedWorkspaceId, onSelectedWorkspaceChange]);
+
+  const resetEditorSubforms = useCallback(() => {
+    setIsRenaming(false);
+    setRenameInput('');
+    setRenameError(null);
+    setConfirmingDeleteWorkspace(false);
+    setDeleteShortcutChecked(false);
+    setRenameShortcutPrompt(null);
+    setResourceFormType(null);
+    setEditingResourceId(null);
+    setResourcePathInput('');
+    setResourceLabelInput('');
+    setResourceFormError(null);
+    setActionError(null);
+  }, []);
+
+  const clearLaunchState = useCallback(() => {
+    setSelectedResourceIds(new Set());
+    setWordTemplateSelected(false);
+    setLaunchSummary(null);
+  }, []);
+
+  // Sync when user selects a different workspace from the unified App sidebar
+  useEffect(() => {
+    if (externalSelectedWorkspaceId === undefined) return;
+    if (prevExternalIdRef.current !== externalSelectedWorkspaceId) {
+      prevExternalIdRef.current = externalSelectedWorkspaceId;
+      if (externalSelectedWorkspaceId !== selectedWorkspaceId) {
+        setSelectedWorkspaceId(externalSelectedWorkspaceId);
+        setStatusMessage(null);
+        resetEditorSubforms();
+        clearLaunchState();
+      }
+    }
+  }, [externalSelectedWorkspaceId, selectedWorkspaceId, resetEditorSubforms, clearLaunchState]);
+
+  // Open Create Workspace dialog when user clicks "New Workspace" in the unified App sidebar
+  useEffect(() => {
+    if (pendingCreateWorkspace) {
+      setIsCreateOpen(true);
+      setNewWorkspaceName('');
+      setCreateError(null);
+      setStatusMessage(null);
+      setActionError(null);
+      onCreateWorkspaceConsumed?.();
+    }
+  }, [pendingCreateWorkspace, onCreateWorkspaceConsumed]);
 
   const refreshShortcutStatus = useCallback(
     async (workspaceId: string | null) => {
@@ -300,11 +414,11 @@ export function WorkspacesView({
   const isWordTemplateSelected = Boolean(selectedWorkspace?.wordTemplate && wordTemplateSelected);
   const selectedItemCount = activeSelectedResourceIds.length + (isWordTemplateSelected ? 1 : 0);
 
-  const clearLaunchState = () => {
-    setSelectedResourceIds(new Set());
-    setWordTemplateSelected(false);
-    setLaunchSummary(null);
-  };
+  const selectedLocalCount = localResources.filter((r) => selectedResourceIds.has(r.id)).length;
+  const selectedCommandCount = antigravityCommands.filter((r) =>
+    selectedResourceIds.has(r.id)
+  ).length;
+  const selectedLinkCount = browserLinks.filter((r) => selectedResourceIds.has(r.id)).length;
 
   const toggleResourceSelection = (resourceId: string) => {
     setSelectedResourceIds((prev) => {
@@ -327,6 +441,17 @@ export function WorkspacesView({
   const handleClearSelection = () => {
     setSelectedResourceIds(new Set());
     setWordTemplateSelected(false);
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: WorkspaceSectionTab) => {
+    const idx = TAB_ORDER.indexOf(current);
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      setActiveTab(TAB_ORDER[(idx + 1) % TAB_ORDER.length]);
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setActiveTab(TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length]);
+    }
   };
 
   const handleOpenAll = async () => {
@@ -399,21 +524,6 @@ export function WorkspacesView({
     }
   };
 
-  const resetEditorSubforms = () => {
-    setIsRenaming(false);
-    setRenameInput('');
-    setRenameError(null);
-    setConfirmingDeleteWorkspace(false);
-    setDeleteShortcutChecked(false);
-    setRenameShortcutPrompt(null);
-    setResourceFormType(null);
-    setEditingResourceId(null);
-    setResourcePathInput('');
-    setResourceLabelInput('');
-    setResourceFormError(null);
-    setActionError(null);
-  };
-
   const selectWorkspace = (workspaceId: string) => {
     setSelectedWorkspaceId(workspaceId);
     setStatusMessage(null);
@@ -463,6 +573,7 @@ export function WorkspacesView({
     closeCreateForm();
     resetEditorSubforms();
     clearLaunchState();
+    setActiveTab('local');
     setStatusMessage(`Created workspace "${result.value.name}".`);
     await loadWorkspaces(result.value.id);
   };
@@ -511,7 +622,11 @@ export function WorkspacesView({
       const scRes = await api.getDesktopShortcutStatus(result.value.id);
       if (scRes.ok) {
         setShortcutStatus(scRes.value);
-        if (scRes.value.existsOnDisk && scRes.value.needsRenameUpdate && scRes.value.currentFileName) {
+        if (
+          scRes.value.existsOnDisk &&
+          scRes.value.needsRenameUpdate &&
+          scRes.value.currentFileName
+        ) {
           setRenameShortcutPrompt({
             workspaceId: result.value.id,
             workspaceName: result.value.name,
@@ -785,43 +900,72 @@ export function WorkspacesView({
     await loadAccounts();
   };
 
-  const handleInstallCompanion = async () => {
+  const handleInternalInstallCompanion = async () => {
     if (!resolvedCompanionApi) return;
-    setCompanionError(null);
-    setCompanionNotice(null);
-    setCompanionBusy(true);
+    setInternalCompanionError(null);
+    setInternalCompanionNotice(null);
+    setInternalCompanionBusy(true);
     try {
       const res = await resolvedCompanionApi.install();
       if (!res.ok) {
-        setCompanionError(res.error);
+        setInternalCompanionError(res.error);
         return;
       }
-      setCompanionStatus(res.value);
-      setCompanionNotice(
+      setInternalCompanionStatus(res.value);
+      setInternalCompanionNotice(
         'Installed TaskDock Companion extension in Antigravity IDE. New Antigravity windows will activate it automatically (reload any already-open window if needed).'
       );
     } finally {
-      setCompanionBusy(false);
+      setInternalCompanionBusy(false);
     }
   };
 
-  const handleUninstallCompanion = async () => {
+  const handleInternalUninstallCompanion = async () => {
     if (!resolvedCompanionApi) return;
-    setCompanionError(null);
-    setCompanionNotice(null);
-    setCompanionBusy(true);
+    setInternalCompanionError(null);
+    setInternalCompanionNotice(null);
+    setInternalCompanionBusy(true);
     try {
       const res = await resolvedCompanionApi.uninstall();
       if (!res.ok) {
-        setCompanionError(res.error);
+        setInternalCompanionError(res.error);
         return;
       }
-      setCompanionStatus(res.value);
-      setCompanionNotice('Uninstalled TaskDock Companion extension from Antigravity IDE.');
+      setInternalCompanionStatus(res.value);
+      setInternalCompanionNotice('Uninstalled TaskDock Companion extension from Antigravity IDE.');
     } finally {
-      setCompanionBusy(false);
+      setInternalCompanionBusy(false);
     }
   };
+
+  const effectiveCompanionStatus = externalCompanion
+    ? externalCompanion.status
+    : internalCompanionStatus;
+  const effectiveCompanionBusy = externalCompanion
+    ? externalCompanion.busy
+    : internalCompanionBusy;
+  const effectiveCompanionNotice = externalCompanion
+    ? externalCompanion.notice
+    : internalCompanionNotice;
+  const effectiveCompanionError = externalCompanion
+    ? externalCompanion.error
+    : internalCompanionError;
+  const effectiveOnInstallCompanion = externalCompanion
+    ? externalCompanion.onInstall
+    : resolvedCompanionApi
+      ? handleInternalInstallCompanion
+      : undefined;
+  const effectiveOnUninstallCompanion = externalCompanion
+    ? externalCompanion.onUninstall
+    : resolvedCompanionApi
+      ? handleInternalUninstallCompanion
+      : undefined;
+  const effectiveOnDismissCompanionFeedback = externalCompanion
+    ? externalCompanion.onDismissFeedback
+    : () => {
+        setInternalCompanionError(null);
+        setInternalCompanionNotice(null);
+      };
 
   const handleAddAntigravityCommand = async (
     input: WorkspaceResourceInput
@@ -910,70 +1054,674 @@ export function WorkspacesView({
   };
 
   return (
-    <section aria-labelledby="workspaces-heading" className="main-content">
-      <header className="view-header view-header-row">
-        <div>
-          <h1 id="workspaces-heading" className="view-title">
-            Workspaces
-          </h1>
-          <p className="view-description">
-            Create and organize workspaces with your local folders, Antigravity project folders,
-            local files, desktop apps, assigned browser links, and optional Word template.
-          </p>
+    <section aria-labelledby="workspaces-heading" className="view-shell">
+      {loading && workspaces.length === 0 ? (
+        <div className="view-scroll-body">
+          <div className="view-body-inner">
+            <div className="empty-state-card" role="status">
+              <p className="empty-state-text">Loading saved workspaces...</p>
+            </div>
+          </div>
         </div>
+      ) : !selectedWorkspace ? (
+        <>
+          <header className="view-header">
+            <div className="view-header-inner">
+              <div>
+                <h1 id="workspaces-heading" className="view-title">
+                  Workspaces
+                </h1>
+                <p className="view-description">
+                  Organize local folders, Antigravity IDE projects and terminal commands, files,
+                  desktop apps, Chrome-profile links, and optional Word templates.
+                </p>
+              </div>
 
-        {!isCreateOpen && (
-          <button type="button" className="btn btn-primary" onClick={openCreateForm}>
-            New Workspace
-          </button>
-        )}
-      </header>
+              {!managedByShell && (
+                <button type="button" className="btn btn-primary" onClick={openCreateForm}>
+                  <IconPlus size={15} />
+                  <span>New Workspace</span>
+                </button>
+              )}
+            </div>
+          </header>
 
-      <div className="view-body view-body-wide">
-        {loadError && (
-          <div className="notice-banner" role="alert">
-            <div className="notice-banner-content">
-              <strong className="notice-banner-title">Unable to load workspaces</strong>
-              <p className="notice-banner-text">{loadError}</p>
+          <div className="view-scroll-body">
+            <div className="view-body-inner">
+              {loadError && (
+                <div className="notice-banner" role="alert">
+                  <div className="notice-banner-content">
+                    <strong className="notice-banner-title">Unable to load workspaces</strong>
+                    <p className="notice-banner-text">{loadError}</p>
+                  </div>
+                </div>
+              )}
+
+              {actionError && (
+                <div className="notice-banner" role="alert">
+                  <div className="notice-banner-content">
+                    <strong className="notice-banner-title">Action could not be completed</strong>
+                    <p className="notice-banner-text">{actionError}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => setActionError(null)}
+                    aria-label="Dismiss notice"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {statusMessage && (
+                <div className="success-banner" role="status">
+                  <span>{statusMessage}</span>
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => setStatusMessage(null)}
+                    aria-label="Dismiss confirmation"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              <div className="empty-state-card" role="status">
+                <div className="empty-state-icon">
+                  <IconLayers size={22} />
+                </div>
+                <span className="empty-state-badge">0 workspaces</span>
+                <h2 className="empty-state-title">No workspaces yet</h2>
+                <p className="empty-state-text">
+                  TaskDock starts completely clean with no built-in workspaces. Create your first
+                  workspace to launch folders, Antigravity projects, integrated-terminal commands,
+                  Chrome-profile links, desktop apps, and Word templates together.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={openCreateForm}
+                  style={{ marginTop: '6px' }}
+                >
+                  <IconPlus size={15} />
+                  <span>Create First Workspace</span>
+                </button>
+              </div>
             </div>
           </div>
-        )}
-
-        {actionError && (
-          <div className="notice-banner" role="alert">
-            <div className="notice-banner-content">
-              <strong className="notice-banner-title">Action could not be completed</strong>
-              <p className="notice-banner-text">{actionError}</p>
+        </>
+      ) : (
+        <>
+          {!managedByShell && (
+            <div className="standalone-ws-bar" aria-label="Saved Workspaces">
+              <div className="standalone-ws-pills">
+                {workspaces.map((ws) => {
+                  const count = ws.resources.length + (ws.wordTemplate ? 1 : 0);
+                  const isCurrent = ws.id === selectedWorkspace.id;
+                  return (
+                    <button
+                      key={ws.id}
+                      type="button"
+                      className={isCurrent ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+                      aria-current={isCurrent ? 'true' : undefined}
+                      onClick={() => selectWorkspace(ws.id)}
+                    >
+                      <span>{ws.name}</span>
+                      <span style={{ opacity: 0.75 }}>({count})</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={openCreateForm}>
+                <IconPlus size={14} />
+                <span>New Workspace</span>
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn-link"
-              onClick={() => setActionError(null)}
-              aria-label="Dismiss notice"
-            >
-              Dismiss
-            </button>
+          )}
+
+          {/* Persistent Sticky Workspace Header + Launch Bar + Section Tabs */}
+          <header className="workspace-sticky-header">
+            <div className="workspace-sticky-inner">
+              <h1 id="workspaces-heading" className="sr-only">
+                Workspaces
+              </h1>
+
+              <div className="workspace-top-row">
+                <div className="workspace-heading-block">
+                  <h2 className="workspace-editor-name">{selectedWorkspace.name}</h2>
+                  <span className="workspace-meta-summary">
+                    {totalLaunchableCount} {totalLaunchableCount === 1 ? 'item' : 'items'}
+                  </span>
+                </div>
+
+                <div className="workspace-header-actions">
+                  {api?.createDesktopShortcut && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void handleCreateDesktopShortcut()}
+                      disabled={shortcutBusy || submittingWorkspace}
+                    >
+                      <IconShortcut size={14} />
+                      <span>
+                        {shortcutBusy ? 'Creating Shortcut...' : 'Create Desktop Shortcut'}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={openRenameForm}
+                  >
+                    <IconEdit size={14} />
+                    <span>Rename</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-caution btn-sm"
+                    onClick={() => void openDeleteWorkspacePrompt()}
+                  >
+                    <IconTrash size={14} />
+                    <span>Delete Workspace</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Sticky Launch Controls (stays visible across all section tabs) */}
+              <div className="workspace-launch-bar" aria-label="Workspace launch controls">
+                <div className="workspace-launch-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleOpenAll()}
+                    disabled={totalLaunchableCount === 0 || launchingMode !== null}
+                  >
+                    <IconPlay size={14} />
+                    <span>{launchingMode === 'all' ? 'Opening All...' : 'Open All'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => void handleOpenSelected()}
+                    disabled={selectedItemCount === 0 || launchingMode !== null}
+                  >
+                    <IconCheckSquare size={14} />
+                    <span>
+                      {launchingMode === 'selected'
+                        ? 'Opening Selected...'
+                        : selectedItemCount > 0
+                          ? `Open Selected (${selectedItemCount})`
+                          : 'Open Selected'}
+                    </span>
+                  </button>
+                </div>
+
+                {totalLaunchableCount > 0 && (
+                  <div className="workspace-selection-helpers">
+                    <span className="selection-counter">
+                      {selectedItemCount} of {totalLaunchableCount} selected
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-link"
+                      onClick={handleSelectAllItems}
+                      disabled={selectedItemCount === totalLaunchableCount}
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-link"
+                      onClick={handleClearSelection}
+                      disabled={selectedItemCount === 0}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Section Tabs */}
+              <div
+                className="section-tablist"
+                role="tablist"
+                aria-label="Workspace resource sections"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-local"
+                  aria-controls="panel-local"
+                  aria-selected={activeTab === 'local'}
+                  className="section-tab"
+                  onClick={() => setActiveTab('local')}
+                  onKeyDown={(e) => handleTabKeyDown(e, 'local')}
+                >
+                  <IconFolder size={14} />
+                  <span>Local Items</span>
+                  <span className="tab-count">{localResources.length}</span>
+                  {selectedLocalCount > 0 && (
+                    <span
+                      className="tab-selected-dot"
+                      title={`${selectedLocalCount} selected in Local Items`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-commands"
+                  aria-controls="panel-commands"
+                  aria-selected={activeTab === 'commands'}
+                  className="section-tab"
+                  onClick={() => setActiveTab('commands')}
+                  onKeyDown={(e) => handleTabKeyDown(e, 'commands')}
+                >
+                  <IconTerminal size={14} />
+                  <span>Antigravity Commands</span>
+                  <span className="tab-count">{antigravityCommands.length}</span>
+                  {selectedCommandCount > 0 && (
+                    <span
+                      className="tab-selected-dot"
+                      title={`${selectedCommandCount} selected in Antigravity Commands`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-links"
+                  aria-controls="panel-links"
+                  aria-selected={activeTab === 'links'}
+                  className="section-tab"
+                  onClick={() => setActiveTab('links')}
+                  onKeyDown={(e) => handleTabKeyDown(e, 'links')}
+                >
+                  <IconGlobe size={14} />
+                  <span>Browser Links</span>
+                  <span className="tab-count">{browserLinks.length}</span>
+                  {selectedLinkCount > 0 && (
+                    <span
+                      className="tab-selected-dot"
+                      title={`${selectedLinkCount} selected in Browser Links`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-word"
+                  aria-controls="panel-word"
+                  aria-selected={activeTab === 'word'}
+                  className="section-tab"
+                  onClick={() => setActiveTab('word')}
+                  onKeyDown={(e) => handleTabKeyDown(e, 'word')}
+                >
+                  <IconWordDoc size={14} />
+                  <span>Word Template</span>
+                  <span className="tab-count">{selectedWorkspace.wordTemplate ? 1 : 0}</span>
+                  {isWordTemplateSelected && (
+                    <span
+                      className="tab-selected-dot"
+                      title="Word Template selected"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Single Scrollable Workspace Body */}
+          <div className="view-scroll-body">
+            <div className="view-body-inner">
+              {loadError && (
+                <div className="notice-banner" role="alert">
+                  <div className="notice-banner-content">
+                    <strong className="notice-banner-title">Unable to load workspaces</strong>
+                    <p className="notice-banner-text">{loadError}</p>
+                  </div>
+                </div>
+              )}
+
+              {actionError && (
+                <div className="notice-banner" role="alert">
+                  <div className="notice-banner-content">
+                    <strong className="notice-banner-title">Action could not be completed</strong>
+                    <p className="notice-banner-text">{actionError}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => setActionError(null)}
+                    aria-label="Dismiss notice"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {statusMessage && (
+                <div className="success-banner" role="status">
+                  <span>{statusMessage}</span>
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => setStatusMessage(null)}
+                    aria-label="Dismiss confirmation"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {renameShortcutPrompt &&
+                renameShortcutPrompt.workspaceId === selectedWorkspace.id && (
+                  <div className="notice-banner" role="alert">
+                    <div className="notice-banner-content">
+                      <strong className="notice-banner-title">
+                        Update Desktop shortcut for &ldquo;{renameShortcutPrompt.workspaceName}
+                        &rdquo;?
+                      </strong>
+                      <p className="notice-banner-text">
+                        TaskDock previously created &ldquo;{renameShortcutPrompt.currentFileName}
+                        &rdquo; on your Desktop. Your existing shortcut still works as-is, or you
+                        can update only that shortcut to &ldquo;
+                        {renameShortcutPrompt.expectedFileName}&rdquo;.
+                      </p>
+                      <div className="form-actions form-actions-start">
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => void handleConfirmUpdateRenamedShortcut()}
+                          disabled={shortcutBusy}
+                        >
+                          {shortcutBusy ? 'Updating...' : 'Update Desktop Shortcut'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setRenameShortcutPrompt(null)}
+                          disabled={shortcutBusy}
+                        >
+                          Keep Existing Shortcut
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              {confirmingDeleteWorkspace && (
+                <div className="notice-banner" role="alert">
+                  <div className="notice-banner-content">
+                    <strong className="notice-banner-title">
+                      Delete workspace &ldquo;{selectedWorkspace.name}&rdquo;?
+                    </strong>
+                    <p className="notice-banner-text">
+                      This only removes the saved workspace entry from TaskDock. Your actual
+                      folders, files, shortcuts, and applications on disk will not be deleted.
+                    </p>
+                    {shortcutStatus?.existsOnDisk && shortcutStatus.currentFileName && (
+                      <label className="checkbox-confirm-option">
+                        <input
+                          type="checkbox"
+                          checked={deleteShortcutChecked}
+                          onChange={(e) => setDeleteShortcutChecked(e.target.checked)}
+                        />
+                        <span>
+                          Also remove the Desktop shortcut TaskDock created (&ldquo;
+                          {shortcutStatus.currentFileName}&rdquo;)
+                        </span>
+                      </label>
+                    )}
+                    <div className="form-actions form-actions-start">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => void handleDeleteWorkspace()}
+                        disabled={submittingWorkspace}
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setConfirmingDeleteWorkspace(false);
+                          setDeleteShortcutChecked(false);
+                        }}
+                        disabled={submittingWorkspace}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Launch Results stay directly beneath the sticky Launch Controls */}
+              {launchSummary && launchSummary.workspaceId === selectedWorkspace.id && (
+                <LaunchResultsPanel
+                  summary={launchSummary}
+                  onDismiss={() => setLaunchSummary(null)}
+                />
+              )}
+
+              {/* Active Section Tab Panel */}
+              {activeTab === 'local' && (
+                <div role="tabpanel" id="panel-local" aria-labelledby="tab-local">
+                  <div className="panel-card">
+                    <div className="section-toolbar">
+                      <div>
+                        <h3 className="list-section-title">
+                          Local Folders, Files &amp; Desktop Apps
+                        </h3>
+                        <p className="section-subtitle">
+                          Removing items from TaskDock never deletes your actual folders, files, or
+                          applications on disk.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="resource-add-buttons">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openAddResourceForm('plain_folder')}
+                      >
+                        <IconFolder size={14} />
+                        <span>Add Folder (File Explorer)</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openAddResourceForm('antigravity_folder')}
+                      >
+                        <IconCodeFolder size={14} />
+                        <span>Add Antigravity Folder</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openAddResourceForm('local_file')}
+                      >
+                        <IconFile size={14} />
+                        <span>Add Local File</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openAddResourceForm('desktop_app')}
+                      >
+                        <IconDesktopApp size={14} />
+                        <span>Add Desktop App (.exe / .lnk)</span>
+                      </button>
+                    </div>
+
+                    {localResources.length === 0 ? (
+                      <div className="inline-empty-box" role="status">
+                        No local folders, files, or desktop apps added to this workspace yet.
+                      </div>
+                    ) : (
+                      <ul className="resource-list" aria-label="Workspace local items">
+                        {localResources.map((resource) => {
+                          const meta = RESOURCE_META[resource.type];
+                          const isChecked = selectedResourceIds.has(resource.id);
+                          const primaryName = resource.label ?? getPathDisplayName(resource.path);
+                          return (
+                            <li
+                              key={resource.id}
+                              className={
+                                isChecked ? 'resource-row resource-row-selected' : 'resource-row'
+                              }
+                            >
+                              <div className="resource-row-leading">
+                                <input
+                                  type="checkbox"
+                                  className="resource-select-checkbox"
+                                  checked={isChecked}
+                                  onChange={() => toggleResourceSelection(resource.id)}
+                                  aria-label={`Select ${resource.label ?? resource.path} for Open Selected`}
+                                />
+
+                                <div
+                                  className={
+                                    meta.isAntigravity
+                                      ? 'resource-type-icon resource-type-icon-accent'
+                                      : 'resource-type-icon'
+                                  }
+                                  title={meta.targetDescription}
+                                >
+                                  {renderLocalResourceIcon(resource.type)}
+                                </div>
+
+                                <div className="resource-row-content">
+                                  <div className="resource-row-top">
+                                    <span className="resource-primary-title" title={primaryName}>
+                                      {primaryName}
+                                    </span>
+                                    <span
+                                      className={
+                                        meta.isAntigravity
+                                          ? 'meta-pill meta-pill-accent'
+                                          : 'meta-pill'
+                                      }
+                                      title={meta.targetDescription}
+                                    >
+                                      {meta.badge}
+                                    </span>
+                                  </div>
+                                  <div className="resource-path-line" title={resource.path}>
+                                    {resource.path}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="row-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => openEditResourceForm(resource)}
+                                >
+                                  <IconEdit size={13} />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-caution btn-sm"
+                                  onClick={() => void handleRemoveResource(resource)}
+                                >
+                                  <IconTrash size={13} />
+                                  <span>Remove</span>
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'commands' && (
+                <div role="tabpanel" id="panel-commands" aria-labelledby="tab-commands">
+                  <AntigravityCommandsSection
+                    key={`commands-${selectedWorkspace.id}`}
+                    workspaceName={selectedWorkspace.name}
+                    antigravityFolders={antigravityFolders}
+                    commands={antigravityCommands}
+                    companionStatus={effectiveCompanionStatus}
+                    companionBusy={effectiveCompanionBusy}
+                    companionNotice={effectiveCompanionNotice}
+                    companionError={effectiveCompanionError}
+                    onInstallCompanion={effectiveOnInstallCompanion}
+                    onUninstallCompanion={effectiveOnUninstallCompanion}
+                    onDismissCompanionFeedback={effectiveOnDismissCompanionFeedback}
+                    onAddCommand={handleAddAntigravityCommand}
+                    onUpdateCommand={handleUpdateAntigravityCommand}
+                    onRemoveCommand={handleRemoveAntigravityCommand}
+                    onPickFolder={() => (api ? api.pickFolder() : Promise.resolve(null))}
+                    selectedIds={selectedResourceIds}
+                    onToggleSelect={toggleResourceSelection}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'links' && (
+                <div role="tabpanel" id="panel-links" aria-labelledby="tab-links">
+                  <BrowserLinksSection
+                    key={`links-${selectedWorkspace.id}`}
+                    workspaceName={selectedWorkspace.name}
+                    links={browserLinks}
+                    accounts={accounts}
+                    accountsLoaded={accountsLoaded}
+                    onAddLink={handleAddBrowserLink}
+                    onUpdateLink={handleUpdateBrowserLink}
+                    onRemoveLink={handleRemoveBrowserLink}
+                    onNavigateToAccounts={onNavigateToAccounts}
+                    selectedIds={selectedResourceIds}
+                    onToggleSelect={toggleResourceSelection}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'word' && (
+                <div role="tabpanel" id="panel-word" aria-labelledby="tab-word">
+                  <WordTemplateSection
+                    key={`template-${selectedWorkspace.id}`}
+                    wordTemplate={selectedWorkspace.wordTemplate}
+                    onSaveTemplate={handleSaveWordTemplate}
+                    onRemoveTemplate={handleRemoveWordTemplate}
+                    onPickDocxFile={() => (api ? api.pickDocxFile() : Promise.resolve(null))}
+                    onPickFolder={() => (api ? api.pickFolder() : Promise.resolve(null))}
+                    isSelected={isWordTemplateSelected}
+                    onToggleSelect={() => setWordTemplateSelected((prev) => !prev)}
+                  />
+                </div>
+              )}
+            </div>
           </div>
-        )}
+        </>
+      )}
 
-        {statusMessage && (
-          <div className="success-banner" role="status">
-            <span>{statusMessage}</span>
-            <button
-              type="button"
-              className="btn-link"
-              onClick={() => setStatusMessage(null)}
-              aria-label="Dismiss confirmation"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {isCreateOpen && (
-          <form className="panel-card form-card" onSubmit={handleCreateWorkspace} noValidate>
-            <h2 className="panel-card-title">Create Workspace</h2>
-
+      {/* Create Workspace Dialog */}
+      {isCreateOpen && (
+        <ModalDialog
+          title="Create Workspace"
+          onClose={closeCreateForm}
+          disableClose={submittingWorkspace}
+        >
+          <form className="form-card" onSubmit={handleCreateWorkspace} noValidate>
             {createError && (
               <div className="notice-banner notice-banner-compact" role="alert">
                 <p className="notice-banner-text">{createError}</p>
@@ -993,14 +1741,12 @@ export function WorkspacesView({
                 onChange={(e) => setNewWorkspaceName(e.target.value)}
                 placeholder="Enter a name for this workspace"
                 autoComplete="off"
+                autoFocus
                 required
               />
             </div>
 
             <div className="form-actions">
-              <button type="submit" className="btn btn-primary" disabled={submittingWorkspace}>
-                {submittingWorkspace ? 'Creating...' : 'Create Workspace'}
-              </button>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -1009,535 +1755,145 @@ export function WorkspacesView({
               >
                 Cancel
               </button>
+              <button type="submit" className="btn btn-primary" disabled={submittingWorkspace}>
+                {submittingWorkspace ? 'Creating...' : 'Create Workspace'}
+              </button>
             </div>
           </form>
-        )}
+        </ModalDialog>
+      )}
 
-        {loading ? (
-          <div className="empty-state-card" role="status">
-            <p className="empty-state-text">Loading saved workspaces...</p>
-          </div>
-        ) : workspaces.length === 0 ? (
-          <div className="empty-state-card" role="status">
-            <span className="empty-state-badge">0 workspaces</span>
-            <h2 className="empty-state-title">No workspaces yet</h2>
-            <p className="empty-state-text">
-              TaskDock starts completely clean with no built-in workspaces. Create your first
-              workspace to organize your local folders, Antigravity project folders, local files,
-              and desktop applications.
-            </p>
-          </div>
-        ) : (
-          <div className="workspace-grid">
-            <aside className="workspace-list-panel" aria-label="Saved Workspaces">
-              <div className="list-section-header">
-                <h2 className="list-section-title">Saved Workspaces</h2>
-                <span className="empty-state-badge">{workspaces.length}</span>
-              </div>
-
-              <ul className="workspace-selector-list">
-                {workspaces.map((ws) => {
-                  const totalCount = ws.resources.length + (ws.wordTemplate ? 1 : 0);
-                  const isSelected = ws.id === selectedWorkspace?.id;
-                  return (
-                    <li key={ws.id}>
-                      <button
-                        type="button"
-                        className="workspace-selector-item"
-                        aria-current={isSelected ? 'true' : undefined}
-                        onClick={() => selectWorkspace(ws.id)}
-                      >
-                        <span className="workspace-selector-name">{ws.name}</span>
-                        <span className="workspace-selector-count">
-                          {totalCount} {totalCount === 1 ? 'item' : 'items'}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </aside>
-
-            {selectedWorkspace && (
-              <div className="workspace-editor-panel">
-                <div className="panel-card workspace-editor-header">
-                  {isRenaming ? (
-                    <form className="form-card" onSubmit={handleRenameWorkspace} noValidate>
-                      <h2 className="panel-card-title">Rename Workspace</h2>
-                      {renameError && (
-                        <div className="notice-banner notice-banner-compact" role="alert">
-                          <p className="notice-banner-text">{renameError}</p>
-                        </div>
-                      )}
-                      <div className="form-field">
-                        <label htmlFor="rename-workspace-input" className="form-label">
-                          Workspace name
-                        </label>
-                        <input
-                          id="rename-workspace-input"
-                          type="text"
-                          className="form-input"
-                          value={renameInput}
-                          onChange={(e) => setRenameInput(e.target.value)}
-                          autoComplete="off"
-                          required
-                        />
-                      </div>
-                      <div className="form-actions">
-                        <button
-                          type="submit"
-                          className="btn btn-primary"
-                          disabled={submittingWorkspace}
-                        >
-                          Save Name
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={() => {
-                            setIsRenaming(false);
-                            setRenameError(null);
-                          }}
-                          disabled={submittingWorkspace}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <div className="workspace-editor-title-row">
-                      <div>
-                        <h2 className="workspace-editor-name">{selectedWorkspace.name}</h2>
-                        <p className="workspace-editor-subtitle">
-                          Removing a workspace or resource from TaskDock never deletes files or
-                          folders on disk.
-                        </p>
-                      </div>
-                      <div className="account-row-actions">
-                        {api?.createDesktopShortcut && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            onClick={() => void handleCreateDesktopShortcut()}
-                            disabled={shortcutBusy || submittingWorkspace}
-                          >
-                            {shortcutBusy ? 'Creating Shortcut...' : 'Create Desktop Shortcut'}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={openRenameForm}
-                        >
-                          Rename
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={() => void openDeleteWorkspacePrompt()}
-                        >
-                          Delete Workspace
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {renameShortcutPrompt && renameShortcutPrompt.workspaceId === selectedWorkspace.id && (
-                    <div className="notice-banner workspace-confirm-delete" role="alert">
-                      <div className="notice-banner-content">
-                        <strong className="notice-banner-title">
-                          Update Desktop shortcut for &ldquo;{renameShortcutPrompt.workspaceName}
-                          &rdquo;?
-                        </strong>
-                        <p className="notice-banner-text">
-                          TaskDock previously created &ldquo;{renameShortcutPrompt.currentFileName}
-                          &rdquo; on your Desktop. Your existing shortcut still works as-is, or you
-                          can update only that shortcut to &ldquo;
-                          {renameShortcutPrompt.expectedFileName}&rdquo;.
-                        </p>
-                        <div className="form-actions">
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            onClick={() => void handleConfirmUpdateRenamedShortcut()}
-                            disabled={shortcutBusy}
-                          >
-                            {shortcutBusy ? 'Updating...' : 'Update Desktop Shortcut'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            onClick={() => setRenameShortcutPrompt(null)}
-                            disabled={shortcutBusy}
-                          >
-                            Keep Existing Shortcut
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {confirmingDeleteWorkspace && (
-                    <div className="notice-banner workspace-confirm-delete" role="alert">
-                      <div className="notice-banner-content">
-                        <strong className="notice-banner-title">
-                          Delete workspace &ldquo;{selectedWorkspace.name}&rdquo;?
-                        </strong>
-                        <p className="notice-banner-text">
-                          This only removes the saved workspace entry from TaskDock. Your actual
-                          folders, files, shortcuts, and applications on disk will not be deleted.
-                        </p>
-                        {shortcutStatus?.existsOnDisk && shortcutStatus.currentFileName && (
-                          <label className="checkbox-confirm-option">
-                            <input
-                              type="checkbox"
-                              checked={deleteShortcutChecked}
-                              onChange={(e) => setDeleteShortcutChecked(e.target.checked)}
-                            />
-                            <span>
-                              Also remove the Desktop shortcut TaskDock created (&ldquo;
-                              {shortcutStatus.currentFileName}&rdquo;)
-                            </span>
-                          </label>
-                        )}
-                        <div className="form-actions">
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            onClick={() => void handleDeleteWorkspace()}
-                            disabled={submittingWorkspace}
-                          >
-                            Confirm Delete
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            onClick={() => {
-                              setConfirmingDeleteWorkspace(false);
-                              setDeleteShortcutChecked(false);
-                            }}
-                            disabled={submittingWorkspace}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="workspace-launch-bar" aria-label="Workspace launch controls">
-                    <div className="workspace-launch-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        onClick={() => void handleOpenAll()}
-                        disabled={totalLaunchableCount === 0 || launchingMode !== null}
-                      >
-                        {launchingMode === 'all' ? 'Opening All...' : 'Open All'}
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => void handleOpenSelected()}
-                        disabled={selectedItemCount === 0 || launchingMode !== null}
-                      >
-                        {launchingMode === 'selected'
-                          ? 'Opening Selected...'
-                          : selectedItemCount > 0
-                            ? `Open Selected (${selectedItemCount})`
-                            : 'Open Selected'}
-                      </button>
-                    </div>
-
-                    {totalLaunchableCount > 0 && (
-                      <div className="workspace-selection-helpers">
-                        <span className="form-hint">
-                          {selectedItemCount} of {totalLaunchableCount} selected
-                        </span>
-                        <button
-                          type="button"
-                          className="btn-link"
-                          onClick={handleSelectAllItems}
-                          disabled={selectedItemCount === totalLaunchableCount}
-                        >
-                          Select All
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-link"
-                          onClick={handleClearSelection}
-                          disabled={selectedItemCount === 0}
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {launchSummary && launchSummary.workspaceId === selectedWorkspace.id && (
-                  <LaunchResultsPanel
-                    summary={launchSummary}
-                    onDismiss={() => setLaunchSummary(null)}
-                  />
-                )}
-
-                <div className="panel-card">
-                  <div className="resource-toolbar">
-                    <div>
-                      <h3 className="list-section-title">Local Folders, Files &amp; Desktop Apps</h3>
-                      <p className="form-hint">
-                        Add folders for File Explorer, project folders for Antigravity IDE, local
-                        files, or existing .exe / .lnk desktop apps.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="resource-add-buttons">
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => openAddResourceForm('plain_folder')}
-                    >
-                      Add Folder (File Explorer)
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => openAddResourceForm('antigravity_folder')}
-                    >
-                      Add Antigravity Folder
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => openAddResourceForm('local_file')}
-                    >
-                      Add Local File
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => openAddResourceForm('desktop_app')}
-                    >
-                      Add Desktop App (.exe / .lnk)
-                    </button>
-                  </div>
-
-                  {resourceFormType && (
-                    <form
-                      className="subform-card form-card"
-                      onSubmit={handleSaveResource}
-                      noValidate
-                    >
-                      <div className="subform-header">
-                        <h4 className="panel-card-title">
-                          {editingResourceId ? 'Edit' : 'Add'}{' '}
-                          {RESOURCE_META[resourceFormType].title}
-                        </h4>
-                        <span
-                          className={
-                            RESOURCE_META[resourceFormType].isAntigravity
-                              ? 'meta-pill meta-pill-accent'
-                              : 'meta-pill'
-                          }
-                        >
-                          {RESOURCE_META[resourceFormType].targetDescription}
-                        </span>
-                      </div>
-
-                      {resourceFormError && (
-                        <div className="notice-banner notice-banner-compact" role="alert">
-                          <p className="notice-banner-text">{resourceFormError}</p>
-                        </div>
-                      )}
-
-                      <div className="form-field">
-                        <label htmlFor="resource-path-input" className="form-label">
-                          {RESOURCE_META[resourceFormType].pathLabel}
-                        </label>
-                        <div className="input-with-button">
-                          <input
-                            id="resource-path-input"
-                            name="resourcePath"
-                            type="text"
-                            className="form-input"
-                            value={resourcePathInput}
-                            onChange={(e) => setResourcePathInput(e.target.value)}
-                            placeholder={RESOURCE_META[resourceFormType].pathPlaceholder}
-                            autoComplete="off"
-                            required
-                          />
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            onClick={() => void handleBrowsePath()}
-                          >
-                            {RESOURCE_META[resourceFormType].browseLabel}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="form-field">
-                        <label htmlFor="resource-label-input" className="form-label">
-                          Display label (optional)
-                        </label>
-                        <input
-                          id="resource-label-input"
-                          name="resourceLabel"
-                          type="text"
-                          className="form-input"
-                          value={resourceLabelInput}
-                          onChange={(e) => setResourceLabelInput(e.target.value)}
-                          placeholder="Optional friendly label for this item"
-                          autoComplete="off"
-                        />
-                      </div>
-
-                      <div className="form-actions">
-                        <button
-                          type="submit"
-                          className="btn btn-primary"
-                          disabled={submittingResource}
-                        >
-                          {submittingResource
-                            ? 'Saving...'
-                            : editingResourceId
-                              ? 'Save Changes'
-                              : 'Save Item'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={closeResourceForm}
-                          disabled={submittingResource}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  {localResources.length === 0 ? (
-                    <div className="inline-empty-box" role="status">
-                      No local folders, files, or desktop apps added to this workspace yet.
-                    </div>
-                  ) : (
-                    <ul className="account-list resource-list" aria-label="Workspace local items">
-                      {localResources.map((resource) => {
-                        const meta = RESOURCE_META[resource.type];
-                        const isChecked = selectedResourceIds.has(resource.id);
-                        return (
-                          <li
-                            key={resource.id}
-                            className={
-                              isChecked ? 'resource-row resource-row-selected' : 'resource-row'
-                            }
-                          >
-                            <div className="resource-row-leading">
-                              <input
-                                type="checkbox"
-                                className="resource-select-checkbox"
-                                checked={isChecked}
-                                onChange={() => toggleResourceSelection(resource.id)}
-                                aria-label={`Select ${resource.label ?? resource.path} for Open Selected`}
-                              />
-                              <div className="account-row-main">
-                                <div className="resource-row-header">
-                                  <span
-                                    className={
-                                      meta.isAntigravity ? 'meta-pill meta-pill-accent' : 'meta-pill'
-                                    }
-                                  >
-                                    {meta.badge}
-                                  </span>
-                                  <span className="resource-target-note">
-                                    {meta.targetDescription}
-                                  </span>
-                                </div>
-                                {resource.label && (
-                                  <div className="account-row-label">{resource.label}</div>
-                                )}
-                                <div className="resource-path-text">{resource.path}</div>
-                              </div>
-                            </div>
-
-                            <div className="account-row-actions">
-                              <button
-                                type="button"
-                                className="btn btn-secondary"
-                                onClick={() => openEditResourceForm(resource)}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary"
-                                onClick={() => void handleRemoveResource(resource)}
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-
-                <AntigravityCommandsSection
-                  key={`commands-${selectedWorkspace.id}`}
-                  workspaceName={selectedWorkspace.name}
-                  antigravityFolders={antigravityFolders}
-                  commands={antigravityCommands}
-                  companionStatus={companionStatus}
-                  companionBusy={companionBusy}
-                  companionNotice={companionNotice}
-                  companionError={companionError}
-                  onInstallCompanion={resolvedCompanionApi ? handleInstallCompanion : undefined}
-                  onUninstallCompanion={resolvedCompanionApi ? handleUninstallCompanion : undefined}
-                  onDismissCompanionFeedback={() => {
-                    setCompanionError(null);
-                    setCompanionNotice(null);
-                  }}
-                  onAddCommand={handleAddAntigravityCommand}
-                  onUpdateCommand={handleUpdateAntigravityCommand}
-                  onRemoveCommand={handleRemoveAntigravityCommand}
-                  onPickFolder={() => (api ? api.pickFolder() : Promise.resolve(null))}
-                  selectedIds={selectedResourceIds}
-                  onToggleSelect={toggleResourceSelection}
-                />
-
-                <BrowserLinksSection
-                  key={`links-${selectedWorkspace.id}`}
-                  workspaceName={selectedWorkspace.name}
-                  links={browserLinks}
-                  accounts={accounts}
-                  accountsLoaded={accountsLoaded}
-                  onAddLink={handleAddBrowserLink}
-                  onUpdateLink={handleUpdateBrowserLink}
-                  onRemoveLink={handleRemoveBrowserLink}
-                  onNavigateToAccounts={onNavigateToAccounts}
-                  selectedIds={selectedResourceIds}
-                  onToggleSelect={toggleResourceSelection}
-                />
-
-                <WordTemplateSection
-                  key={`template-${selectedWorkspace.id}`}
-                  wordTemplate={selectedWorkspace.wordTemplate}
-                  onSaveTemplate={handleSaveWordTemplate}
-                  onRemoveTemplate={handleRemoveWordTemplate}
-                  onPickDocxFile={() => (api ? api.pickDocxFile() : Promise.resolve(null))}
-                  onPickFolder={() => (api ? api.pickFolder() : Promise.resolve(null))}
-                  isSelected={isWordTemplateSelected}
-                  onToggleSelect={() => setWordTemplateSelected((prev) => !prev)}
-                />
+      {/* Rename Workspace Dialog */}
+      {isRenaming && selectedWorkspace && (
+        <ModalDialog
+          title="Rename Workspace"
+          onClose={() => {
+            setIsRenaming(false);
+            setRenameError(null);
+          }}
+          disableClose={submittingWorkspace}
+        >
+          <form className="form-card" onSubmit={handleRenameWorkspace} noValidate>
+            {renameError && (
+              <div className="notice-banner notice-banner-compact" role="alert">
+                <p className="notice-banner-text">{renameError}</p>
               </div>
             )}
-          </div>
-        )}
-      </div>
+
+            <div className="form-field">
+              <label htmlFor="rename-workspace-input" className="form-label">
+                Workspace name
+              </label>
+              <input
+                id="rename-workspace-input"
+                type="text"
+                className="form-input"
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                autoComplete="off"
+                autoFocus
+                required
+              />
+            </div>
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setIsRenaming(false);
+                  setRenameError(null);
+                }}
+                disabled={submittingWorkspace}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={submittingWorkspace}>
+                Save Name
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
+      )}
+
+      {/* Add / Edit Local Resource Dialog */}
+      {resourceFormType && (
+        <ModalDialog
+          title={`${editingResourceId ? 'Edit' : 'Add'} ${RESOURCE_META[resourceFormType].title}`}
+          badge={RESOURCE_META[resourceFormType].targetDescription}
+          onClose={closeResourceForm}
+          disableClose={submittingResource}
+        >
+          <form className="form-card" onSubmit={handleSaveResource} noValidate>
+            {resourceFormError && (
+              <div className="notice-banner notice-banner-compact" role="alert">
+                <p className="notice-banner-text">{resourceFormError}</p>
+              </div>
+            )}
+
+            <div className="form-field">
+              <label htmlFor="resource-path-input" className="form-label">
+                {RESOURCE_META[resourceFormType].pathLabel}
+              </label>
+              <div className="input-with-button">
+                <input
+                  id="resource-path-input"
+                  name="resourcePath"
+                  type="text"
+                  className="form-input"
+                  value={resourcePathInput}
+                  onChange={(e) => setResourcePathInput(e.target.value)}
+                  placeholder={RESOURCE_META[resourceFormType].pathPlaceholder}
+                  autoComplete="off"
+                  autoFocus
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleBrowsePath()}
+                >
+                  {RESOURCE_META[resourceFormType].browseLabel}
+                </button>
+              </div>
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="resource-label-input" className="form-label">
+                Display label (optional)
+              </label>
+              <input
+                id="resource-label-input"
+                name="resourceLabel"
+                type="text"
+                className="form-input"
+                value={resourceLabelInput}
+                onChange={(e) => setResourceLabelInput(e.target.value)}
+                placeholder="Optional friendly label for this item"
+                autoComplete="off"
+              />
+            </div>
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={closeResourceForm}
+                disabled={submittingResource}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={submittingResource}>
+                {submittingResource
+                  ? 'Saving...'
+                  : editingResourceId
+                    ? 'Save Changes'
+                    : 'Save Item'}
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
+      )}
     </section>
   );
 }
