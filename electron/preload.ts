@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ACCOUNT_IPC_CHANNELS, AccountsApi } from '../shared/accountsApi';
+import type { COMPANION_IPC_CHANNELS, CompanionApi } from '../shared/companionApi';
 import type {
   LAUNCH_IPC_CHANNELS,
   LaunchApi,
@@ -55,6 +56,12 @@ const LAUNCH_CHANNELS: typeof LAUNCH_IPC_CHANNELS = {
   launchWorkspace: 'taskdock:launch:workspace',
   consumePendingShortcutLaunch: 'taskdock:launch:consumePendingShortcut',
   shortcutLaunchEvent: 'taskdock:launch:shortcutEvent'
+};
+
+const COMPANION_CHANNELS: typeof COMPANION_IPC_CHANNELS = {
+  getStatus: 'taskdock:companion:getStatus',
+  install: 'taskdock:companion:install',
+  uninstall: 'taskdock:companion:uninstall'
 };
 
 const runtimeInfo: TaskDockRuntimeInfo = {
@@ -120,9 +127,16 @@ const launchApi: LaunchApi = {
   }
 };
 
+const companionApi: CompanionApi = {
+  getStatus: () => ipcRenderer.invoke(COMPANION_CHANNELS.getStatus),
+  install: () => ipcRenderer.invoke(COMPANION_CHANNELS.install),
+  uninstall: () => ipcRenderer.invoke(COMPANION_CHANNELS.uninstall)
+};
+
 contextBridge.exposeInMainWorld('taskDock', {
   getRuntimeInfo: (): TaskDockRuntimeInfo => runtimeInfo,
   accounts: accountsApi,
   workspaces: workspacesApi,
-  launch: launchApi
+  launch: launchApi,
+  companion: companionApi
 });

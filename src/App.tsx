@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AccountsApi } from '../shared/accountsApi';
+import type { CompanionApi } from '../shared/companionApi';
 import type { LaunchApi, ShortcutLaunchEvent } from '../shared/launchApi';
 import type { WorkspacesApi } from '../shared/workspacesApi';
 import taskDockLogo from './assets/taskdock-logo.svg';
@@ -12,9 +13,10 @@ export interface AppProps {
   accountsApi?: AccountsApi;
   workspacesApi?: WorkspacesApi;
   launchApi?: LaunchApi;
+  companionApi?: CompanionApi;
 }
 
-export function App({ accountsApi, workspacesApi, launchApi }: AppProps = {}) {
+export function App({ accountsApi, workspacesApi, launchApi, companionApi }: AppProps = {}) {
   const [activeView, setActiveView] = useState<ShellView>('workspaces');
   const [lastSelectedWorkspaceId, setLastSelectedWorkspaceId] = useState<string | null>(null);
   const [incomingShortcutEvent, setIncomingShortcutEvent] = useState<ShortcutLaunchEvent | null>(
@@ -107,6 +109,7 @@ export function App({ accountsApi, workspacesApi, launchApi }: AppProps = {}) {
             workspacesApi={workspacesApi}
             accountsApi={accountsApi}
             launchApi={launchApi}
+            companionApi={companionApi}
             initialSelectedWorkspaceId={lastSelectedWorkspaceId}
             onSelectedWorkspaceChange={setLastSelectedWorkspaceId}
             incomingShortcutEvent={incomingShortcutEvent}

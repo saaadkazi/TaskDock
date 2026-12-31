@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AccountSummary, AccountsApi } from '../../shared/accountsApi';
+import type { CompanionApi, CompanionExtensionStatus } from '../../shared/companionApi';
 import type {
   LaunchApi,
   ShortcutLaunchEvent,
@@ -7,6 +8,7 @@ import type {
 } from '../../shared/launchApi';
 import type { DesktopShortcutStatus, WorkspacesApi } from '../../shared/workspacesApi';
 import type {
+  AntigravityCommandResource,
   AntigravityFolderResource,
   BrowserLinkResource,
   DesktopAppResource,
@@ -16,7 +18,14 @@ import type {
   Workspace,
   WorkspaceResourceInput
 } from '../../shared/types';
-import { isBrowserLink, validateResourceInput, validateWorkspaceName } from '../../shared/validation';
+import {
+  isAntigravityCommand,
+  isAntigravityFolder,
+  isBrowserLink,
+  validateResourceInput,
+  validateWorkspaceName
+} from '../../shared/validation';
+import { AntigravityCommandsSection } from '../components/AntigravityCommandsSection';
 import { BrowserLinksSection } from '../components/BrowserLinksSection';
 import { LaunchResultsPanel } from '../components/LaunchResultsPanel';
 import { WordTemplateSection } from '../components/WordTemplateSection';
@@ -33,6 +42,7 @@ interface WorkspacesViewProps {
   workspacesApi?: WorkspacesApi;
   accountsApi?: AccountsApi;
   launchApi?: LaunchApi;
+  companionApi?: CompanionApi;
   initialSelectedWorkspaceId?: string | null;
   onSelectedWorkspaceChange?: (workspaceId: string | null) => void;
   incomingShortcutEvent?: ShortcutLaunchEvent | null;
@@ -99,6 +109,7 @@ export function WorkspacesView({
   workspacesApi,
   accountsApi,
   launchApi,
+  companionApi,
   initialSelectedWorkspaceId = null,
   onSelectedWorkspaceChange,
   incomingShortcutEvent = null,
@@ -108,6 +119,7 @@ export function WorkspacesView({
   const api = workspacesApi ?? window.taskDock?.workspaces;
   const resolvedAccountsApi = accountsApi ?? window.taskDock?.accounts;
   const resolvedLaunchApi = launchApi ?? window.taskDock?.launch;
+  const resolvedCompanionApi = companionApi ?? window.taskDock?.companion;
 
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
@@ -157,6 +169,12 @@ export function WorkspacesView({
   } | null>(null);
   const [deleteShortcutChecked, setDeleteShortcutChecked] = useState<boolean>(false);
 
+  // Phase 15: Antigravity companion extension status (explicit & reversible)
+  const [companionStatus, setCompanionStatus] = useState<CompanionExtensionStatus | null>(null);
+  const [companionBusy, setCompanionBusy] = useState<boolean>(false);
+  const [companionNotice, setCompanionNotice] = useState<string | null>(null);
+  const [companionError, setCompanionError] = useState<string | null>(null);
+
   const loadWorkspaces = useCallback(
     async (preferredId?: string | null) => {
       if (!api) {
@@ -195,10 +213,21 @@ export function WorkspacesView({
     setAccountsLoaded(true);
   }, [resolvedAccountsApi]);
 
+  const loadCompanionStatus = useCallback(async () => {
+    if (!resolvedCompanionApi) {
+      return;
+    }
+    const res = await resolvedCompanionApi.getStatus();
+    if (res.ok) {
+      setCompanionStatus(res.value);
+    }
+  }, [resolvedCompanionApi]);
+
   useEffect(() => {
     void loadWorkspaces();
     void loadAccounts();
-  }, [loadWorkspaces, loadAccounts]);
+    void loadCompanionStatus();
+  }, [loadWorkspaces, loadAccounts, loadCompanionStatus]);
 
   useEffect(() => {
     onSelectedWorkspaceChange?.(selectedWorkspaceId);
@@ -248,6 +277,14 @@ export function WorkspacesView({
 
   const browserLinks: BrowserLinkResource[] = selectedWorkspace
     ? selectedWorkspace.resources.filter(isBrowserLink)
+    : [];
+
+  const antigravityFolders: AntigravityFolderResource[] = selectedWorkspace
+    ? selectedWorkspace.resources.filter(isAntigravityFolder)
+    : [];
+
+  const antigravityCommands: AntigravityCommandResource[] = selectedWorkspace
+    ? selectedWorkspace.resources.filter(isAntigravityCommand)
     : [];
 
   const totalLaunchableCount = selectedWorkspace
@@ -746,6 +783,97 @@ export function WorkspacesView({
     );
     await loadWorkspaces(selectedWorkspace.id);
     await loadAccounts();
+  };
+
+  const handleInstallCompanion = async () => {
+    if (!resolvedCompanionApi) return;
+    setCompanionError(null);
+    setCompanionNotice(null);
+    setCompanionBusy(true);
+    try {
+      const res = await resolvedCompanionApi.install();
+      if (!res.ok) {
+        setCompanionError(res.error);
+        return;
+      }
+      setCompanionStatus(res.value);
+      setCompanionNotice(
+        'Installed TaskDock Companion extension in Antigravity IDE. New Antigravity windows will activate it automatically (reload any already-open window if needed).'
+      );
+    } finally {
+      setCompanionBusy(false);
+    }
+  };
+
+  const handleUninstallCompanion = async () => {
+    if (!resolvedCompanionApi) return;
+    setCompanionError(null);
+    setCompanionNotice(null);
+    setCompanionBusy(true);
+    try {
+      const res = await resolvedCompanionApi.uninstall();
+      if (!res.ok) {
+        setCompanionError(res.error);
+        return;
+      }
+      setCompanionStatus(res.value);
+      setCompanionNotice('Uninstalled TaskDock Companion extension from Antigravity IDE.');
+    } finally {
+      setCompanionBusy(false);
+    }
+  };
+
+  const handleAddAntigravityCommand = async (
+    input: WorkspaceResourceInput
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!selectedWorkspace || !api) {
+      return { ok: false, error: 'Local desktop storage is unavailable in this environment.' };
+    }
+    setStatusMessage(null);
+    const result = await api.addResource(selectedWorkspace.id, input);
+    if (!result.ok) {
+      return result;
+    }
+    setStatusMessage(`Added Antigravity terminal command to "${selectedWorkspace.name}".`);
+    await loadWorkspaces(selectedWorkspace.id);
+    return { ok: true };
+  };
+
+  const handleUpdateAntigravityCommand = async (
+    resourceId: string,
+    input: WorkspaceResourceInput
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!selectedWorkspace || !api) {
+      return { ok: false, error: 'Local desktop storage is unavailable in this environment.' };
+    }
+    setStatusMessage(null);
+    const result = await api.updateResource(selectedWorkspace.id, resourceId, input);
+    if (!result.ok) {
+      return result;
+    }
+    setStatusMessage(`Updated Antigravity terminal command in "${selectedWorkspace.name}".`);
+    await loadWorkspaces(selectedWorkspace.id);
+    return { ok: true };
+  };
+
+  const handleRemoveAntigravityCommand = async (command: AntigravityCommandResource) => {
+    if (!selectedWorkspace || !api) return;
+    setActionError(null);
+    setStatusMessage(null);
+    const result = await api.removeResource(selectedWorkspace.id, command.id);
+    if (!result.ok) {
+      setActionError(result.error);
+      return;
+    }
+    setSelectedResourceIds((prev) => {
+      const next = new Set(prev);
+      next.delete(command.id);
+      return next;
+    });
+    setStatusMessage(
+      `Removed Antigravity terminal command "${command.label}" from "${selectedWorkspace.name}".`
+    );
+    await loadWorkspaces(selectedWorkspace.id);
   };
 
   const handleSaveWordTemplate = async (
@@ -1357,6 +1485,29 @@ export function WorkspacesView({
                     </ul>
                   )}
                 </div>
+
+                <AntigravityCommandsSection
+                  key={`commands-${selectedWorkspace.id}`}
+                  workspaceName={selectedWorkspace.name}
+                  antigravityFolders={antigravityFolders}
+                  commands={antigravityCommands}
+                  companionStatus={companionStatus}
+                  companionBusy={companionBusy}
+                  companionNotice={companionNotice}
+                  companionError={companionError}
+                  onInstallCompanion={resolvedCompanionApi ? handleInstallCompanion : undefined}
+                  onUninstallCompanion={resolvedCompanionApi ? handleUninstallCompanion : undefined}
+                  onDismissCompanionFeedback={() => {
+                    setCompanionError(null);
+                    setCompanionNotice(null);
+                  }}
+                  onAddCommand={handleAddAntigravityCommand}
+                  onUpdateCommand={handleUpdateAntigravityCommand}
+                  onRemoveCommand={handleRemoveAntigravityCommand}
+                  onPickFolder={() => (api ? api.pickFolder() : Promise.resolve(null))}
+                  selectedIds={selectedResourceIds}
+                  onToggleSelect={toggleResourceSelection}
+                />
 
                 <BrowserLinksSection
                   key={`links-${selectedWorkspace.id}`}

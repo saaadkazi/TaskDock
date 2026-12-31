@@ -12,7 +12,8 @@
     "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:electron\"",
     "build:renderer": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
-    "build": "npm run build:renderer && npm run build:electron",
+    "build:companion": "node scripts/build-companion-vsix.mjs",
+    "build": "npm run build:renderer && npm run build:electron && npm run build:companion",
     "pack:win": "npm run build && electron-builder --win --x64 --dir",
     "dist:win": "npm run build && electron-builder --win nsis --x64",
     "start": "npm run build && node scripts/launch-electron.mjs",
@@ -31,12 +32,17 @@
       "dist/**/*",
       "dist-electron/**/*",
       "build/icon.ico",
+      "build/taskdock-antigravity-companion.vsix",
       "package.json"
     ],
     "extraResources": [
       {
         "from": "build/icon.ico",
         "to": "icon.ico"
+      },
+      {
+        "from": "build/taskdock-antigravity-companion.vsix",
+        "to": "taskdock-antigravity-companion.vsix"
       }
     ],
     "win": {

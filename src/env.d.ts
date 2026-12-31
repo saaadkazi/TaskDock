@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import type { AccountsApi } from '../shared/accountsApi';
+import type { CompanionApi } from '../shared/companionApi';
 import type { LaunchApi } from '../shared/launchApi';
 import type { WorkspacesApi } from '../shared/workspacesApi';
 
@@ -20,6 +21,7 @@ declare global {
       accounts: AccountsApi;
       workspaces: WorkspacesApi;
       launch: LaunchApi;
+      companion: CompanionApi;
     };
   }
 }

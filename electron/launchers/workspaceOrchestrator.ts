@@ -1,18 +1,29 @@
-import type {
+ import type {
   CreatedWordDocumentInfo,
   WorkspaceLaunchRequest,
   WorkspaceLaunchSummary
 } from '../../shared/launchApi';
 import type { ResourceLaunchResult } from '../../shared/launchTypes';
 import type {
+  AntigravityCommandResource,
+  AntigravityFolderResource,
   BrowserLinkResource,
   ValidationResult,
   WorkspaceResource
 } from '../../shared/types';
-import { isBrowserLink } from '../../shared/validation';
+import {
+  isAntigravityCommand,
+  isAntigravityFolder,
+  isBrowserLink
+} from '../../shared/validation';
 import { ConfigPersistenceError, type ConfigStore } from '../storage/configStore';
+import {
+  launchAntigravityCommandGroup,
+  type AntigravityCommandLauncherDeps
+} from './antigravityCommandLauncher';
 import { launchBrowserLinks, type ChromeLauncherDeps } from './chromeLauncher';
 import {
+  launchAntigravityFolder,
   launchLocalResource,
   type LocalLaunchableResource,
   type LocalLauncherDeps
@@ -27,6 +38,7 @@ export interface WorkspaceOrchestratorDeps {
   localDeps?: LocalLauncherDeps;
   chromeDeps?: ChromeLauncherDeps;
   wordDeps?: WordTemplateLauncherDeps;
+  antigravityCommandDeps?: AntigravityCommandLauncherDeps;
 }
 
 function formatErrorReason(err: unknown): string {
@@ -51,11 +63,16 @@ function isLocalLaunchable(resource: WorkspaceResource): resource is LocalLaunch
 /**
  * Orchestrates workspace launching for both `Open All` (default) and `Open Selected`.
  * - Integrates local resource launching (Phase 8), Chrome profile link launching (Phase 9),
- *   and optional Word template generation/opening (Phase 10).
+ *   optional Word template generation/opening (Phase 10), and Antigravity integrated-terminal
+ *   commands via the explicit first-party companion extension (Phase 15).
+ * - Confirmed Phase 15 Open Selected dependency rule: if `Open Selected` includes an
+ *   Antigravity terminal command without selecting its associated Antigravity project folder,
+ *   TaskDock automatically opens that project folder in a new Antigravity IDE window as a
+ *   required dependency and reports that dependency clearly in Launch Results.
  * - Non-aborting: if any item fails, all remaining valid selected items still launch.
- * - Never creates a Word document when no template is configured or when the template
- *   is not selected in `Open Selected` mode.
- * - Never falls back silently to Chrome's Default profile or deletes/modifies user files.
+ * - Never creates a Word document when unconfigured or unselected, never falls back silently
+ *   to Chrome's Default profile, never falls back to external PowerShell/CMD/Windows Terminal,
+ *   and never deletes or modifies user files/project folders.
  */
 export async function launchWorkspace(
   request: WorkspaceLaunchRequest,
@@ -77,10 +94,13 @@ export async function launchWorkspace(
     };
   }
 
+  const selectedIdSet =
+    request.mode === 'selected' ? new Set(request.selectedResourceIds) : null;
+
   const selectedResources: WorkspaceResource[] =
     request.mode === 'all'
       ? [...workspace.resources]
-      : workspace.resources.filter((res) => new Set(request.selectedResourceIds).has(res.id));
+      : workspace.resources.filter((res) => selectedIdSet!.has(res.id));
 
   const shouldLaunchWordTemplate =
     workspace.wordTemplate !== null &&
@@ -97,19 +117,55 @@ export async function launchWorkspace(
   }
 
   const resultById = new Map<string, ResourceLaunchResult>();
-  const localResources: LocalLaunchableResource[] = [];
+  const antigravityFoldersById = new Map<string, AntigravityFolderResource>(
+    workspace.resources.filter(isAntigravityFolder).map((folder) => [folder.id, folder])
+  );
+
+  const selectedCommands: AntigravityCommandResource[] = [];
+  const commandsByFolderId = new Map<string, AntigravityCommandResource[]>();
+
+  for (const resource of selectedResources) {
+    if (isAntigravityCommand(resource)) {
+      selectedCommands.push(resource);
+      const list = commandsByFolderId.get(resource.antigravityFolderId) ?? [];
+      list.push(resource);
+      commandsByFolderId.set(resource.antigravityFolderId, list);
+    }
+  }
+
+  // Track Antigravity folders automatically added as a required dependency in Open Selected mode
+  const autoDependencyFolderIds: string[] = [];
+  const dependencyNoteByFolderId = new Map<string, string>();
+  if (request.mode === 'selected') {
+    for (const [folderId, cmds] of commandsByFolderId.entries()) {
+      if (!selectedIdSet!.has(folderId) && antigravityFoldersById.has(folderId)) {
+        autoDependencyFolderIds.push(folderId);
+        const cmdNames = cmds.map((c) => c.label).join(', ');
+        dependencyNoteByFolderId.set(
+          folderId,
+          `Opened automatically in a new Antigravity IDE window as a required dependency for selected terminal command(s): ${cmdNames}.`
+        );
+      }
+    }
+  }
+
+  const localResourcesWithoutCommands: LocalLaunchableResource[] = [];
   const browserLinks: BrowserLinkResource[] = [];
 
   for (const resource of selectedResources) {
     if (isBrowserLink(resource)) {
       browserLinks.push(resource);
     } else if (isLocalLaunchable(resource)) {
-      localResources.push(resource);
+      // Antigravity folders with selected commands are launched together with their queued request
+      if (resource.type === 'antigravity_folder' && commandsByFolderId.has(resource.id)) {
+        continue;
+      }
+      localResourcesWithoutCommands.push(resource);
     }
   }
 
-  // 1. Launch local resources independently (one failure must never stop others)
-  for (const resource of localResources) {
+  // 1. Launch standard local resources independently
+  for (const resource of localResourcesWithoutCommands) {
     try {
       const result = await launchLocalResource(resource, deps.localDeps);
       resultById.set(resource.id, result);
@@ -125,7 +181,65 @@ export async function launchWorkspace(
     }
   }
 
-  // 2. Launch selected Chrome browser links grouped by configured profile (no silent Default fallback)
+  // 2. Launch Antigravity project folders that have selected integrated-terminal commands
+  for (const [folderId, cmds] of commandsByFolderId.entries()) {
+    const projectFolder = antigravityFoldersById.get(folderId);
+    if (!projectFolder) {
+      for (const cmd of cmds) {
+        resultById.set(cmd.id, {
+          resourceId: cmd.id,
+          resourceType: 'antigravity_command',
+          displayName: cmd.label,
+          target: `${cmd.workingFolder} — ${cmd.command}`,
+          status: 'error',
+          message: `Associated Antigravity project folder ("${folderId}") was not found in workspace "${workspace.name}".`
+        });
+      }
+      continue;
+    }
+
+    const depNote = dependencyNoteByFolderId.get(folderId);
+    try {
+      const { folderResult, commandResults } = await launchAntigravityCommandGroup(
+        projectFolder,
+        cmds,
+        async () => {
+          const baseResult = await launchAntigravityFolder(projectFolder, deps.localDeps);
+          return depNote ? { ...baseResult, dependencyNote: depNote } : baseResult;
+        },
+        deps.antigravityCommandDeps
+      );
+      resultById.set(projectFolder.id, folderResult);
+      for (const cmdResult of commandResults) {
+        resultById.set(cmdResult.resourceId, cmdResult);
+      }
+    } catch (err) {
+      const reason = formatErrorReason(err);
+      if (!resultById.has(projectFolder.id)) {
+        resultById.set(projectFolder.id, {
+          resourceId: projectFolder.id,
+          resourceType: 'antigravity_folder',
+          displayName: projectFolder.label?.trim() || projectFolder.path,
+          target: projectFolder.path,
+          status: 'error',
+          message: `Unexpected error launching Antigravity folder: ${reason}`,
+          ...(depNote ? { dependencyNote: depNote } : {})
+        });
+      }
+      for (const cmd of cmds) {
+        resultById.set(cmd.id, {
+          resourceId: cmd.id,
+          resourceType: 'antigravity_command',
+          displayName: cmd.label,
+          target: `${cmd.workingFolder} — ${cmd.command}`,
+          status: 'error',
+          message: `Unexpected error running Antigravity command "${cmd.label}": ${reason}`
+        });
+      }
+    }
+  }
+
+  // 3. Launch selected Chrome browser links grouped by configured profile (no silent Default fallback)
   if (browserLinks.length > 0) {
     try {
       const linkResults = await launchBrowserLinks(browserLinks, config.accounts, deps.chromeDeps);
@@ -147,15 +261,21 @@ export async function launchWorkspace(
     }
   }
 
+  // Preserve deterministic workspace order, including any auto-opened Antigravity dependency folders
+  const includedIds = new Set<string>([
+    ...selectedResources.map((r) => r.id),
+    ...autoDependencyFolderIds
+  ]);
   const orderedResults: ResourceLaunchResult[] = [];
-  for (const resource of selectedResources) {
+  for (const resource of workspace.resources) {
+    if (!includedIds.has(resource.id)) continue;
     const res = resultById.get(resource.id);
     if (res) {
       orderedResults.push(res);
     }
   }
 
-  // 3. Optional Word template: only run when configured and included in this launch
+  // 4. Optional Word template: only run when configured and included in this launch
   let createdWordDocument: CreatedWordDocumentInfo | undefined;
   if (shouldLaunchWordTemplate && workspace.wordTemplate) {
     let wordResult: ResourceLaunchResult | null = null;

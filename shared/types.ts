@@ -24,6 +24,19 @@ export interface AntigravityFolderResource {
   label?: string;
 }
 
+export interface AntigravityCommandResource {
+  id: string;
+  type: 'antigravity_command';
+  /** Display label for the terminal tab and workspace list. */
+  label: string;
+  /** ID of the associated AntigravityFolderResource in the same workspace. */
+  antigravityFolderId: string;
+  /** Working folder path selected via native folder picker. */
+  workingFolder: string;
+  /** Command string to execute inside the Antigravity integrated terminal. */
+  command: string;
+}
+
 export interface LocalFileResource {
   id: string;
   type: 'local_file';
@@ -51,6 +64,7 @@ export interface DesktopAppResource {
 export type WorkspaceResource =
   | PlainFolderResource
   | AntigravityFolderResource
+  | AntigravityCommandResource
   | LocalFileResource
   | BrowserLinkResource
   | DesktopAppResource;
@@ -58,6 +72,7 @@ export type WorkspaceResource =
 export type WorkspaceResourceInput =
   | Omit<PlainFolderResource, 'id'>
   | Omit<AntigravityFolderResource, 'id'>
+  | Omit<AntigravityCommandResource, 'id'>
   | Omit<LocalFileResource, 'id'>
   | Omit<BrowserLinkResource, 'id'>
   | Omit<DesktopAppResource, 'id'>;

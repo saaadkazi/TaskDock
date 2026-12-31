@@ -277,7 +277,8 @@ export class ConfigStore {
       return { ok: false, error: `Workspace "${workspaceId}" was not found.` };
     }
 
-    const validated = validateResourceInput(input, config.accounts);
+    const target = config.workspaces[wsIndex];
+    const validated = validateResourceInput(input, config.accounts, target.resources);
     if (!validated.ok) {
       return validated;
     }
@@ -287,7 +288,6 @@ export class ConfigStore {
       ...validated.value
     } as WorkspaceResource;
 
-    const target = config.workspaces[wsIndex];
     const nextWorkspaces = [...config.workspaces];
     nextWorkspaces[wsIndex] = {
       ...target,
@@ -319,7 +319,7 @@ export class ConfigStore {
       return { ok: false, error: `Resource "${resourceId}" was not found.` };
     }
 
-    const validated = validateResourceInput(input, config.accounts);
+    const validated = validateResourceInput(input, config.accounts, target.resources);
     if (!validated.ok) {
       return validated;
     }
@@ -354,9 +354,22 @@ export class ConfigStore {
     }
 
     const target = config.workspaces[wsIndex];
-    const exists = target.resources.some((r) => r.id === resourceId);
-    if (!exists) {
+    const resourceToRemove = target.resources.find((r) => r.id === resourceId);
+    if (!resourceToRemove) {
       return { ok: false, error: `Resource "${resourceId}" was not found.` };
+    }
+
+    if (resourceToRemove.type === 'antigravity_folder') {
+      const dependentCommands = target.resources.filter(
+        (r) => r.type === 'antigravity_command' && r.antigravityFolderId === resourceId
+      );
+      if (dependentCommands.length > 0) {
+        const names = dependentCommands.map((cmd) => cmd.label).join(', ');
+        return {
+          ok: false,
+          error: `Cannot remove this Antigravity project folder because it is used by ${dependentCommands.length} Antigravity terminal command(s): ${names}. Reassign or remove those commands first.`
+        };
+      }
     }
 
     const nextWorkspaces = [...config.workspaces];

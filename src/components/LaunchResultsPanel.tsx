@@ -9,6 +9,7 @@ interface LaunchResultsPanelProps {
 const RESOURCE_TYPE_LABELS: Record<LaunchableResourceType, string> = {
   plain_folder: 'File Explorer Folder',
   antigravity_folder: 'Antigravity IDE Project',
+  antigravity_command: 'Antigravity Terminal Command',
   local_file: 'Local File',
   browser_link: 'Browser Link',
   desktop_app: 'Desktop App',
@@ -107,6 +108,10 @@ export function LaunchResultsPanel({ summary, onDismiss }: LaunchResultsPanelPro
                 </div>
 
                 <p className="launch-result-message">{item.message}</p>
+
+                {item.dependencyNote && (
+                  <p className="launch-result-dependency">{item.dependencyNote}</p>
+                )}
 
                 {item.createdFileName && item.createdFilePath ? (
                   <div className="launch-result-saved-file">

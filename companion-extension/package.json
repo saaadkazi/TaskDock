@@ -1,0 +1,23 @@
+{
+  "name": "taskdock-antigravity-companion",
+  "displayName": "TaskDock Companion for Antigravity IDE",
+  "description": "First-party local TaskDock companion extension that opens configured integrated terminals inside the matching Antigravity IDE window without modifying project folders.",
+  "version": "1.0.0",
+  "publisher": "taskdock",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Reports pending Workspace Trust back to TaskDock without executing any commands until you explicitly trust the workspace folder."
+    }
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js"
+}

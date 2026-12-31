@@ -1,6 +1,7 @@
 export type LaunchableResourceType =
   | 'plain_folder'
   | 'antigravity_folder'
+  | 'antigravity_command'
   | 'local_file'
   | 'browser_link'
   | 'desktop_app'
@@ -16,4 +17,6 @@ export interface ResourceLaunchResult {
   /** Set when a fresh Word document is generated (Phase 10). */
   createdFileName?: string;
   createdFilePath?: string;
+  /** Set when an unselected Antigravity project folder is auto-opened as a dependency for selected commands (Phase 15). */
+  dependencyNote?: string;
 }

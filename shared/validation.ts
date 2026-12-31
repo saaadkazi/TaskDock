@@ -4,6 +4,8 @@ import {
   type AccountProfile,
   type AccountProfileInput,
   type AccountReference,
+  type AntigravityCommandResource,
+  type AntigravityFolderResource,
   type BrowserLinkResource,
   type DesktopAppResource,
   type TaskDockConfig,
@@ -305,7 +307,8 @@ export function validateWordTemplate(
 
 export function validateResourceInput(
   input: WorkspaceResourceInput,
-  accounts: readonly AccountProfile[]
+  accounts: readonly AccountProfile[],
+  workspaceResources?: readonly WorkspaceResource[]
 ): ValidationResult<WorkspaceResourceInput> {
   const credentialCheck = assertNoCredentialFields(input, 'resource');
   if (!credentialCheck.ok) {
@@ -339,6 +342,52 @@ export function validateResourceInput(
           type: 'antigravity_folder',
           path: input.path.trim(),
           ...(label ? { label } : {})
+        }
+      };
+    }
+
+    case 'antigravity_command': {
+      if (typeof input.label !== 'string' || input.label.trim().length === 0) {
+        return { ok: false, error: 'Command label is required.' };
+      }
+      if (
+        typeof input.antigravityFolderId !== 'string' ||
+        input.antigravityFolderId.trim().length === 0
+      ) {
+        return {
+          ok: false,
+          error: 'Select an associated Antigravity project folder for this command.'
+        };
+      }
+      const folderId = input.antigravityFolderId.trim();
+      if (workspaceResources) {
+        const folderExists = workspaceResources.some(
+          (res) => res.type === 'antigravity_folder' && res.id === folderId
+        );
+        if (!folderExists) {
+          return {
+            ok: false,
+            error: `Associated Antigravity project folder "${folderId}" was not found in this workspace.`
+          };
+        }
+      }
+      if (typeof input.workingFolder !== 'string' || input.workingFolder.trim().length === 0) {
+        return {
+          ok: false,
+          error: 'Working folder is required. Select a folder using the folder picker.'
+        };
+      }
+      if (typeof input.command !== 'string' || input.command.trim().length === 0) {
+        return { ok: false, error: 'Command string is required.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'antigravity_command',
+          label: input.label.trim(),
+          antigravityFolderId: folderId,
+          workingFolder: input.workingFolder.trim(),
+          command: input.command.trim()
         }
       };
     }
@@ -555,6 +604,19 @@ export function validateConfig(raw: unknown): ValidationResult<TaskDockConfig> {
 
     const validatedResources: WorkspaceResource[] = [];
     const resourceIds = new Set<string>();
+    const antigravityFolderIds = new Set<string>();
+
+    for (const rawRes of ws.resources) {
+      if (
+        rawRes !== null &&
+        typeof rawRes === 'object' &&
+        !Array.isArray(rawRes) &&
+        (rawRes as Record<string, unknown>).type === 'antigravity_folder' &&
+        typeof (rawRes as Record<string, unknown>).id === 'string'
+      ) {
+        antigravityFolderIds.add((rawRes as Record<string, unknown>).id as string);
+      }
+    }
 
     for (const rawRes of ws.resources) {
       if (rawRes === null || typeof rawRes !== 'object' || Array.isArray(rawRes)) {
@@ -584,6 +646,16 @@ export function validateConfig(raw: unknown): ValidationResult<TaskDockConfig> {
       );
       if (!resCheck.ok) {
         return resCheck;
+      }
+
+      if (
+        resCheck.value.type === 'antigravity_command' &&
+        !antigravityFolderIds.has(resCheck.value.antigravityFolderId)
+      ) {
+        return {
+          ok: false,
+          error: `Antigravity command "${resCheck.value.label}" in workspace "${nameCheck.value}" references a missing Antigravity project folder ("${resCheck.value.antigravityFolderId}").`
+        };
       }
 
       resourceIds.add(id as string);
@@ -637,4 +709,16 @@ export function validateConfig(raw: unknown): ValidationResult<TaskDockConfig> {
 
 export function isBrowserLink(resource: WorkspaceResource): resource is BrowserLinkResource {
   return resource.type === 'browser_link';
+}
+
+export function isAntigravityFolder(
+  resource: WorkspaceResource
+): resource is AntigravityFolderResource {
+  return resource.type === 'antigravity_folder';
+}
+
+export function isAntigravityCommand(
+  resource: WorkspaceResource
+): resource is AntigravityCommandResource {
+  return resource.type === 'antigravity_command';
 }

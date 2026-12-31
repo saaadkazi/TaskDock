@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { LAUNCH_IPC_CHANNELS, type ShortcutLaunchEvent } from '../shared/launchApi';
 import { registerAccountIpcHandlers } from './ipc/accountsIpc';
+import { registerCompanionIpcHandlers } from './ipc/companionIpc';
 import { registerLaunchIpcHandlers } from './ipc/launchIpc';
 import { registerWorkspaceIpcHandlers } from './ipc/workspacesIpc';
 import { createDefaultProcessRunner } from './launchers/processSpawn';
@@ -181,6 +182,7 @@ if (!hasSingleInstanceLock) {
     registerAccountIpcHandlers(configStore);
     registerWorkspaceIpcHandlers(configStore, () => mainWindow);
     registerLaunchIpcHandlers(configStore);
+    registerCompanionIpcHandlers();
     ipcMain.handle(LAUNCH_IPC_CHANNELS.consumePendingShortcutLaunch, () => {
       const next = pendingShortcutEvent;
       pendingShortcutEvent = null;
