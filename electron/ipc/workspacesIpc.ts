@@ -1,6 +1,8 @@
-import { dialog, ipcMain, type BrowserWindow } from 'electron';
+import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import {
   WORKSPACE_IPC_CHANNELS,
+  type DesktopShortcutInfo,
+  type DesktopShortcutStatus,
   type WorkspacesApi
 } from '../../shared/workspacesApi';
 import type {
@@ -10,6 +12,14 @@ import type {
   WorkspaceResource,
   WorkspaceResourceInput
 } from '../../shared/types';
+import {
+  createWorkspaceDesktopShortcut,
+  getWorkspaceDesktopShortcutStatus,
+  removeWorkspaceDesktopShortcut,
+  resolveInstalledTaskDockExe,
+  updateWorkspaceDesktopShortcut,
+  type WorkspaceShortcutDeps
+} from '../shortcuts/workspaceShortcut';
 import { ConfigPersistenceError, type ConfigStore } from '../storage/configStore';
 
 export interface WorkspaceDialogPickers {
@@ -105,9 +115,23 @@ function createElectronDialogPickers(getWindow: () => BrowserWindow | null): Wor
   };
 }
 
+function createElectronShortcutDeps(): WorkspaceShortcutDeps {
+  return {
+    getDesktopDir: () => app.getPath('desktop'),
+    resolveExecutablePath: () =>
+      resolveInstalledTaskDockExe({
+        isPackaged: app.isPackaged,
+        execPath: process.execPath
+      }),
+    writeShortcutLink: (shortcutPath, options) =>
+      shell.writeShortcutLink(shortcutPath, 'create', options)
+  };
+}
+
 export function createWorkspaceHandlers(
   store: ConfigStore,
-  dialogs: WorkspaceDialogPickers
+  dialogs: WorkspaceDialogPickers,
+  shortcutDeps: WorkspaceShortcutDeps = {}
 ): WorkspacesApi {
   return {
     list: async (): Promise<ValidationResult<Workspace[]>> => {
@@ -187,6 +211,54 @@ export function createWorkspaceHandlers(
       }
     },
 
+    getDesktopShortcutStatus: async (
+      workspaceId: string
+    ): Promise<ValidationResult<DesktopShortcutStatus>> => {
+      try {
+        const workspace = store.getWorkspace(workspaceId);
+        if (!workspace) {
+          return { ok: false, error: `Workspace "${workspaceId}" was not found.` };
+        }
+        return {
+          ok: true,
+          value: getWorkspaceDesktopShortcutStatus(workspace, shortcutDeps)
+        };
+      } catch (err) {
+        return { ok: false, error: formatPersistenceError(err) };
+      }
+    },
+
+    createDesktopShortcut: async (
+      workspaceId: string
+    ): Promise<ValidationResult<DesktopShortcutInfo>> => {
+      try {
+        return createWorkspaceDesktopShortcut(workspaceId, store, shortcutDeps);
+      } catch (err) {
+        return { ok: false, error: formatPersistenceError(err) };
+      }
+    },
+
+    updateDesktopShortcut: async (
+      workspaceId: string
+    ): Promise<ValidationResult<DesktopShortcutInfo>> => {
+      try {
+        return updateWorkspaceDesktopShortcut(workspaceId, store, shortcutDeps);
+      } catch (err) {
+        return { ok: false, error: formatPersistenceError(err) };
+      }
+    },
+
+    removeDesktopShortcut: async (
+      shortcutPath: string,
+      workspaceId: string | null
+    ): Promise<ValidationResult<void>> => {
+      try {
+        return removeWorkspaceDesktopShortcut(shortcutPath, workspaceId, store, shortcutDeps);
+      } catch (err) {
+        return { ok: false, error: formatPersistenceError(err) };
+      }
+    },
+
     pickFolder: () => dialogs.pickFolder(),
     pickFile: () => dialogs.pickFile(),
     pickDesktopApp: () => dialogs.pickDesktopApp(),
@@ -198,7 +270,11 @@ export function registerWorkspaceIpcHandlers(
   store: ConfigStore,
   getWindow: () => BrowserWindow | null
 ): void {
-  const handlers = createWorkspaceHandlers(store, createElectronDialogPickers(getWindow));
+  const handlers = createWorkspaceHandlers(
+    store,
+    createElectronDialogPickers(getWindow),
+    createElectronShortcutDeps()
+  );
 
   ipcMain.handle(WORKSPACE_IPC_CHANNELS.list, () => handlers.list());
   ipcMain.handle(WORKSPACE_IPC_CHANNELS.create, (_event, name: string) => handlers.create(name));
@@ -227,6 +303,20 @@ export function registerWorkspaceIpcHandlers(
     WORKSPACE_IPC_CHANNELS.setWordTemplate,
     (_event, workspaceId: string, template: WordTemplateConfig | null) =>
       handlers.setWordTemplate(workspaceId, template)
+  );
+  ipcMain.handle(WORKSPACE_IPC_CHANNELS.getDesktopShortcutStatus, (_event, workspaceId: string) =>
+    handlers.getDesktopShortcutStatus!(workspaceId)
+  );
+  ipcMain.handle(WORKSPACE_IPC_CHANNELS.createDesktopShortcut, (_event, workspaceId: string) =>
+    handlers.createDesktopShortcut!(workspaceId)
+  );
+  ipcMain.handle(WORKSPACE_IPC_CHANNELS.updateDesktopShortcut, (_event, workspaceId: string) =>
+    handlers.updateDesktopShortcut!(workspaceId)
+  );
+  ipcMain.handle(
+    WORKSPACE_IPC_CHANNELS.removeDesktopShortcut,
+    (_event, shortcutPath: string, workspaceId: string | null) =>
+      handlers.removeDesktopShortcut!(shortcutPath, workspaceId)
   );
   ipcMain.handle(WORKSPACE_IPC_CHANNELS.pickFolder, () => handlers.pickFolder());
   ipcMain.handle(WORKSPACE_IPC_CHANNELS.pickFile, () => handlers.pickFile());

@@ -600,12 +600,28 @@ export function validateConfig(raw: unknown): ValidationResult<TaskDockConfig> {
       return wordTemplateCheck;
     }
 
+    let desktopShortcutPath: string | undefined;
+    if (ws.desktopShortcutPath !== undefined && ws.desktopShortcutPath !== null) {
+      if (
+        typeof ws.desktopShortcutPath !== 'string' ||
+        ws.desktopShortcutPath.trim().length === 0 ||
+        !/\.lnk$/i.test(ws.desktopShortcutPath.trim())
+      ) {
+        return {
+          ok: false,
+          error: `Workspace "${nameCheck.value}" desktopShortcutPath must be a valid .lnk path.`
+        };
+      }
+      desktopShortcutPath = ws.desktopShortcutPath.trim();
+    }
+
     workspaceIds.add(ws.id);
     validatedWorkspaces.push({
       id: ws.id,
       name: nameCheck.value,
       resources: validatedResources,
-      wordTemplate: wordTemplateCheck.value
+      wordTemplate: wordTemplateCheck.value,
+      ...(desktopShortcutPath ? { desktopShortcutPath } : {})
     });
   }
 

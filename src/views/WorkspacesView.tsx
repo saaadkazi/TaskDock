@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AccountSummary, AccountsApi } from '../../shared/accountsApi';
-import type { LaunchApi, WorkspaceLaunchSummary } from '../../shared/launchApi';
-import type { WorkspacesApi } from '../../shared/workspacesApi';
+import type {
+  LaunchApi,
+  ShortcutLaunchEvent,
+  WorkspaceLaunchSummary
+} from '../../shared/launchApi';
+import type { DesktopShortcutStatus, WorkspacesApi } from '../../shared/workspacesApi';
 import type {
   AntigravityFolderResource,
   BrowserLinkResource,
@@ -31,6 +35,8 @@ interface WorkspacesViewProps {
   launchApi?: LaunchApi;
   initialSelectedWorkspaceId?: string | null;
   onSelectedWorkspaceChange?: (workspaceId: string | null) => void;
+  incomingShortcutEvent?: ShortcutLaunchEvent | null;
+  onShortcutEventConsumed?: () => void;
   onNavigateToAccounts?: () => void;
 }
 
@@ -95,6 +101,8 @@ export function WorkspacesView({
   launchApi,
   initialSelectedWorkspaceId = null,
   onSelectedWorkspaceChange,
+  incomingShortcutEvent = null,
+  onShortcutEventConsumed,
   onNavigateToAccounts
 }: WorkspacesViewProps) {
   const api = workspacesApi ?? window.taskDock?.workspaces;
@@ -137,6 +145,17 @@ export function WorkspacesView({
   const [wordTemplateSelected, setWordTemplateSelected] = useState<boolean>(false);
   const [launchingMode, setLaunchingMode] = useState<'all' | 'selected' | null>(null);
   const [launchSummary, setLaunchSummary] = useState<WorkspaceLaunchSummary | null>(null);
+
+  // Phase 14: Optional workspace-specific Desktop shortcut state
+  const [shortcutStatus, setShortcutStatus] = useState<DesktopShortcutStatus | null>(null);
+  const [shortcutBusy, setShortcutBusy] = useState<boolean>(false);
+  const [renameShortcutPrompt, setRenameShortcutPrompt] = useState<{
+    workspaceId: string;
+    workspaceName: string;
+    currentFileName: string;
+    expectedFileName: string;
+  } | null>(null);
+  const [deleteShortcutChecked, setDeleteShortcutChecked] = useState<boolean>(false);
 
   const loadWorkspaces = useCallback(
     async (preferredId?: string | null) => {
@@ -184,6 +203,41 @@ export function WorkspacesView({
   useEffect(() => {
     onSelectedWorkspaceChange?.(selectedWorkspaceId);
   }, [selectedWorkspaceId, onSelectedWorkspaceChange]);
+
+  const refreshShortcutStatus = useCallback(
+    async (workspaceId: string | null) => {
+      if (!workspaceId || !api?.getDesktopShortcutStatus) {
+        setShortcutStatus(null);
+        return;
+      }
+      const res = await api.getDesktopShortcutStatus(workspaceId);
+      if (res.ok) {
+        setShortcutStatus(res.value);
+      } else {
+        setShortcutStatus(null);
+      }
+    },
+    [api]
+  );
+
+  useEffect(() => {
+    void refreshShortcutStatus(selectedWorkspaceId);
+  }, [selectedWorkspaceId, refreshShortcutStatus]);
+
+  useEffect(() => {
+    if (!incomingShortcutEvent) return;
+    setActionError(null);
+    setStatusMessage(null);
+    void loadWorkspaces(incomingShortcutEvent.workspaceId).then(() => {
+      if (incomingShortcutEvent.result.ok) {
+        setLaunchSummary(incomingShortcutEvent.result.value);
+      } else {
+        setLaunchSummary(null);
+        setActionError(incomingShortcutEvent.result.error);
+      }
+      onShortcutEventConsumed?.();
+    });
+  }, [incomingShortcutEvent, loadWorkspaces, onShortcutEventConsumed]);
 
   const selectedWorkspace =
     workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null;
@@ -313,6 +367,8 @@ export function WorkspacesView({
     setRenameInput('');
     setRenameError(null);
     setConfirmingDeleteWorkspace(false);
+    setDeleteShortcutChecked(false);
+    setRenameShortcutPrompt(null);
     setResourceFormType(null);
     setEditingResourceId(null);
     setResourcePathInput('');
@@ -412,6 +468,78 @@ export function WorkspacesView({
     setIsRenaming(false);
     setStatusMessage(`Renamed workspace to "${result.value.name}".`);
     await loadWorkspaces(result.value.id);
+
+    // Never silently modify an existing Desktop shortcut; offer explicit confirmation if one exists
+    if (api.getDesktopShortcutStatus) {
+      const scRes = await api.getDesktopShortcutStatus(result.value.id);
+      if (scRes.ok) {
+        setShortcutStatus(scRes.value);
+        if (scRes.value.existsOnDisk && scRes.value.needsRenameUpdate && scRes.value.currentFileName) {
+          setRenameShortcutPrompt({
+            workspaceId: result.value.id,
+            workspaceName: result.value.name,
+            currentFileName: scRes.value.currentFileName,
+            expectedFileName: scRes.value.expectedFileName
+          });
+        }
+      }
+    }
+  };
+
+  const handleCreateDesktopShortcut = async () => {
+    if (!selectedWorkspace || !api?.createDesktopShortcut) {
+      setActionError('Desktop shortcut creation is unavailable in this environment.');
+      return;
+    }
+    setActionError(null);
+    setStatusMessage(null);
+    setRenameShortcutPrompt(null);
+    setShortcutBusy(true);
+    try {
+      const result = await api.createDesktopShortcut(selectedWorkspace.id);
+      if (!result.ok) {
+        setActionError(result.error);
+        return;
+      }
+      setStatusMessage(
+        `Created Desktop shortcut "${result.value.fileName}" at ${result.value.shortcutPath}.`
+      );
+      await loadWorkspaces(selectedWorkspace.id);
+      await refreshShortcutStatus(selectedWorkspace.id);
+    } finally {
+      setShortcutBusy(false);
+    }
+  };
+
+  const handleConfirmUpdateRenamedShortcut = async () => {
+    if (!renameShortcutPrompt || !api?.updateDesktopShortcut) return;
+    setActionError(null);
+    setStatusMessage(null);
+    setShortcutBusy(true);
+    try {
+      const result = await api.updateDesktopShortcut(renameShortcutPrompt.workspaceId);
+      if (!result.ok) {
+        setActionError(result.error);
+        return;
+      }
+      const updatedWsId = renameShortcutPrompt.workspaceId;
+      setRenameShortcutPrompt(null);
+      setStatusMessage(
+        `Updated Desktop shortcut to "${result.value.fileName}" at ${result.value.shortcutPath}.`
+      );
+      await loadWorkspaces(updatedWsId);
+      await refreshShortcutStatus(updatedWsId);
+    } finally {
+      setShortcutBusy(false);
+    }
+  };
+
+  const openDeleteWorkspacePrompt = async () => {
+    if (!selectedWorkspace) return;
+    setDeleteShortcutChecked(false);
+    setRenameShortcutPrompt(null);
+    await refreshShortcutStatus(selectedWorkspace.id);
+    setConfirmingDeleteWorkspace(true);
   };
 
   const handleDeleteWorkspace = async () => {
@@ -420,19 +548,33 @@ export function WorkspacesView({
     setStatusMessage(null);
 
     const deletedName = selectedWorkspace.name;
+    const shortcutPathToRemove =
+      deleteShortcutChecked && shortcutStatus?.existsOnDisk ? shortcutStatus.shortcutPath : null;
+    const removedShortcutName = shortcutStatus?.currentFileName ?? null;
+
     setSubmittingWorkspace(true);
     const result = await api.delete(selectedWorkspace.id);
-    setSubmittingWorkspace(false);
-
     if (!result.ok) {
+      setSubmittingWorkspace(false);
       setActionError(result.error);
       return;
     }
 
+    let shortcutRemovalNote = '';
+    if (shortcutPathToRemove && api.removeDesktopShortcut) {
+      const removeRes = await api.removeDesktopShortcut(shortcutPathToRemove, null);
+      if (removeRes.ok) {
+        shortcutRemovalNote = ` Also removed the TaskDock Desktop shortcut "${removedShortcutName ?? shortcutPathToRemove}".`;
+      } else {
+        setActionError(removeRes.error);
+      }
+    }
+
+    setSubmittingWorkspace(false);
     resetEditorSubforms();
     clearLaunchState();
     setStatusMessage(
-      `Deleted workspace "${deletedName}" from TaskDock. Local files and folders on disk were not modified.`
+      `Deleted workspace "${deletedName}" from TaskDock. Local files and folders on disk were not modified.${shortcutRemovalNote}`
     );
     await loadWorkspaces(null);
   };
@@ -844,6 +986,16 @@ export function WorkspacesView({
                         </p>
                       </div>
                       <div className="account-row-actions">
+                        {api?.createDesktopShortcut && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => void handleCreateDesktopShortcut()}
+                            disabled={shortcutBusy || submittingWorkspace}
+                          >
+                            {shortcutBusy ? 'Creating Shortcut...' : 'Create Desktop Shortcut'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-secondary"
@@ -854,10 +1006,45 @@ export function WorkspacesView({
                         <button
                           type="button"
                           className="btn btn-secondary"
-                          onClick={() => setConfirmingDeleteWorkspace(true)}
+                          onClick={() => void openDeleteWorkspacePrompt()}
                         >
                           Delete Workspace
                         </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {renameShortcutPrompt && renameShortcutPrompt.workspaceId === selectedWorkspace.id && (
+                    <div className="notice-banner workspace-confirm-delete" role="alert">
+                      <div className="notice-banner-content">
+                        <strong className="notice-banner-title">
+                          Update Desktop shortcut for &ldquo;{renameShortcutPrompt.workspaceName}
+                          &rdquo;?
+                        </strong>
+                        <p className="notice-banner-text">
+                          TaskDock previously created &ldquo;{renameShortcutPrompt.currentFileName}
+                          &rdquo; on your Desktop. Your existing shortcut still works as-is, or you
+                          can update only that shortcut to &ldquo;
+                          {renameShortcutPrompt.expectedFileName}&rdquo;.
+                        </p>
+                        <div className="form-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() => void handleConfirmUpdateRenamedShortcut()}
+                            disabled={shortcutBusy}
+                          >
+                            {shortcutBusy ? 'Updating...' : 'Update Desktop Shortcut'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => setRenameShortcutPrompt(null)}
+                            disabled={shortcutBusy}
+                          >
+                            Keep Existing Shortcut
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -872,6 +1059,19 @@ export function WorkspacesView({
                           This only removes the saved workspace entry from TaskDock. Your actual
                           folders, files, shortcuts, and applications on disk will not be deleted.
                         </p>
+                        {shortcutStatus?.existsOnDisk && shortcutStatus.currentFileName && (
+                          <label className="checkbox-confirm-option">
+                            <input
+                              type="checkbox"
+                              checked={deleteShortcutChecked}
+                              onChange={(e) => setDeleteShortcutChecked(e.target.checked)}
+                            />
+                            <span>
+                              Also remove the Desktop shortcut TaskDock created (&ldquo;
+                              {shortcutStatus.currentFileName}&rdquo;)
+                            </span>
+                          </label>
+                        )}
                         <div className="form-actions">
                           <button
                             type="button"
@@ -884,7 +1084,10 @@ export function WorkspacesView({
                           <button
                             type="button"
                             className="btn btn-secondary"
-                            onClick={() => setConfirmingDeleteWorkspace(false)}
+                            onClick={() => {
+                              setConfirmingDeleteWorkspace(false);
+                              setDeleteShortcutChecked(false);
+                            }}
                             disabled={submittingWorkspace}
                           >
                             Cancel

@@ -2,7 +2,8 @@ import { ipcMain } from 'electron';
 import {
   ACCOUNT_IPC_CHANNELS,
   type AccountSummary,
-  type AccountsApi
+  type AccountsApi,
+  type ChromeProfileTestResult
 } from '../../shared/accountsApi';
 import type {
   AccountDeletionCheck,
@@ -10,6 +11,7 @@ import type {
   ValidationResult
 } from '../../shared/types';
 import { findAccountReferences } from '../../shared/validation';
+import { testChromeProfile, type ChromeLauncherDeps } from '../launchers/chromeLauncher';
 import { ConfigPersistenceError, type ConfigStore } from '../storage/configStore';
 
 function formatPersistenceError(err: unknown): string {
@@ -22,7 +24,10 @@ function formatPersistenceError(err: unknown): string {
   return 'An unexpected local storage error occurred.';
 }
 
-export function createAccountHandlers(store: ConfigStore): AccountsApi {
+export function createAccountHandlers(
+  store: ConfigStore,
+  chromeDeps: ChromeLauncherDeps = {}
+): AccountsApi {
   return {
     list: async (): Promise<ValidationResult<AccountSummary[]>> => {
       try {
@@ -87,6 +92,19 @@ export function createAccountHandlers(store: ConfigStore): AccountsApi {
           references: []
         };
       }
+    },
+
+    testProfile: async (
+      chromeProfileDirectory: string
+    ): Promise<ValidationResult<ChromeProfileTestResult>> => {
+      try {
+        return await testChromeProfile(chromeProfileDirectory, chromeDeps);
+      } catch (err) {
+        return {
+          ok: false,
+          error: formatPersistenceError(err)
+        };
+      }
     }
   };
 }
@@ -104,5 +122,8 @@ export function registerAccountIpcHandlers(store: ConfigStore): void {
   );
   ipcMain.handle(ACCOUNT_IPC_CHANNELS.delete, (_event, accountId: string) =>
     handlers.delete(accountId)
+  );
+  ipcMain.handle(ACCOUNT_IPC_CHANNELS.testProfile, (_event, chromeProfileDirectory: string) =>
+    handlers.testProfile(chromeProfileDirectory)
   );
 }

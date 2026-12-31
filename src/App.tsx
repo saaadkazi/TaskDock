@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { AccountsApi } from '../shared/accountsApi';
-import type { LaunchApi } from '../shared/launchApi';
+import type { LaunchApi, ShortcutLaunchEvent } from '../shared/launchApi';
 import type { WorkspacesApi } from '../shared/workspacesApi';
 import taskDockLogo from './assets/taskdock-logo.svg';
 import { WorkspacesView } from './views/WorkspacesView';
@@ -17,6 +17,47 @@ export interface AppProps {
 export function App({ accountsApi, workspacesApi, launchApi }: AppProps = {}) {
   const [activeView, setActiveView] = useState<ShellView>('workspaces');
   const [lastSelectedWorkspaceId, setLastSelectedWorkspaceId] = useState<string | null>(null);
+  const [incomingShortcutEvent, setIncomingShortcutEvent] = useState<ShortcutLaunchEvent | null>(
+    null
+  );
+
+  const resolvedLaunchApi = launchApi ?? window.taskDock?.launch;
+
+  const handleShortcutLaunchEvent = useCallback((event: ShortcutLaunchEvent) => {
+    setActiveView('workspaces');
+    setLastSelectedWorkspaceId(event.workspaceId);
+    setIncomingShortcutEvent(event);
+  }, []);
+
+  useEffect(() => {
+    if (!resolvedLaunchApi) return;
+
+    let cancelled = false;
+    if (resolvedLaunchApi.consumePendingShortcutLaunch) {
+      void resolvedLaunchApi.consumePendingShortcutLaunch().then((pending) => {
+        if (!cancelled && pending) {
+          handleShortcutLaunchEvent(pending);
+        }
+      });
+    }
+
+    const unsubscribe = resolvedLaunchApi.onShortcutLaunchEvent
+      ? resolvedLaunchApi.onShortcutLaunchEvent((event) => {
+          if (!cancelled) {
+            handleShortcutLaunchEvent(event);
+          }
+        })
+      : undefined;
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [resolvedLaunchApi, handleShortcutLaunchEvent]);
+
+  const clearIncomingShortcutEvent = useCallback(() => {
+    setIncomingShortcutEvent(null);
+  }, []);
 
   return (
     <div className="app-shell">
@@ -68,6 +109,8 @@ export function App({ accountsApi, workspacesApi, launchApi }: AppProps = {}) {
             launchApi={launchApi}
             initialSelectedWorkspaceId={lastSelectedWorkspaceId}
             onSelectedWorkspaceChange={setLastSelectedWorkspaceId}
+            incomingShortcutEvent={incomingShortcutEvent}
+            onShortcutEventConsumed={clearIncomingShortcutEvent}
             onNavigateToAccounts={() => setActiveView('accounts')}
           />
         ) : (

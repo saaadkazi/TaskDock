@@ -919,3 +919,21 @@ body,
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+.checkbox-confirm-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--status-notice-text);
+  cursor: pointer;
+}
+
+.checkbox-confirm-option input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  accent-color: var(--accent-primary);
+}

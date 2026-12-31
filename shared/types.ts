@@ -80,6 +80,8 @@ export interface Workspace {
   resources: WorkspaceResource[];
   /** Optional Word template configuration: null means none; at most one per workspace. */
   wordTemplate: WordTemplateConfig | null;
+  /** Optional path to the Desktop .lnk shortcut explicitly created by TaskDock for this workspace. */
+  desktopShortcutPath?: string;
 }
 
 export interface TaskDockConfig {

@@ -3,6 +3,7 @@ import type { ACCOUNT_IPC_CHANNELS, AccountsApi } from '../shared/accountsApi';
 import type {
   LAUNCH_IPC_CHANNELS,
   LaunchApi,
+  ShortcutLaunchEvent,
   WorkspaceLaunchRequest
 } from '../shared/launchApi';
 import type { WORKSPACE_IPC_CHANNELS, WorkspacesApi } from '../shared/workspacesApi';
@@ -27,7 +28,8 @@ const ACCOUNT_CHANNELS: typeof ACCOUNT_IPC_CHANNELS = {
   list: 'taskdock:accounts:list',
   add: 'taskdock:accounts:add',
   update: 'taskdock:accounts:update',
-  delete: 'taskdock:accounts:delete'
+  delete: 'taskdock:accounts:delete',
+  testProfile: 'taskdock:accounts:testProfile'
 };
 
 const WORKSPACE_CHANNELS: typeof WORKSPACE_IPC_CHANNELS = {
@@ -39,6 +41,10 @@ const WORKSPACE_CHANNELS: typeof WORKSPACE_IPC_CHANNELS = {
   updateResource: 'taskdock:workspaces:updateResource',
   removeResource: 'taskdock:workspaces:removeResource',
   setWordTemplate: 'taskdock:workspaces:setWordTemplate',
+  getDesktopShortcutStatus: 'taskdock:workspaces:getDesktopShortcutStatus',
+  createDesktopShortcut: 'taskdock:workspaces:createDesktopShortcut',
+  updateDesktopShortcut: 'taskdock:workspaces:updateDesktopShortcut',
+  removeDesktopShortcut: 'taskdock:workspaces:removeDesktopShortcut',
   pickFolder: 'taskdock:dialog:pickFolder',
   pickFile: 'taskdock:dialog:pickFile',
   pickDesktopApp: 'taskdock:dialog:pickDesktopApp',
@@ -46,7 +52,9 @@ const WORKSPACE_CHANNELS: typeof WORKSPACE_IPC_CHANNELS = {
 };
 
 const LAUNCH_CHANNELS: typeof LAUNCH_IPC_CHANNELS = {
-  launchWorkspace: 'taskdock:launch:workspace'
+  launchWorkspace: 'taskdock:launch:workspace',
+  consumePendingShortcutLaunch: 'taskdock:launch:consumePendingShortcut',
+  shortcutLaunchEvent: 'taskdock:launch:shortcutEvent'
 };
 
 const runtimeInfo: TaskDockRuntimeInfo = {
@@ -63,7 +71,9 @@ const accountsApi: AccountsApi = {
   add: (input: AccountProfileInput) => ipcRenderer.invoke(ACCOUNT_CHANNELS.add, input),
   update: (accountId: string, input: AccountProfileInput) =>
     ipcRenderer.invoke(ACCOUNT_CHANNELS.update, accountId, input),
-  delete: (accountId: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.delete, accountId)
+  delete: (accountId: string) => ipcRenderer.invoke(ACCOUNT_CHANNELS.delete, accountId),
+  testProfile: (chromeProfileDirectory: string) =>
+    ipcRenderer.invoke(ACCOUNT_CHANNELS.testProfile, chromeProfileDirectory)
 };
 
 const workspacesApi: WorkspacesApi = {
@@ -80,6 +90,14 @@ const workspacesApi: WorkspacesApi = {
     ipcRenderer.invoke(WORKSPACE_CHANNELS.removeResource, workspaceId, resourceId),
   setWordTemplate: (workspaceId: string, template: WordTemplateConfig | null) =>
     ipcRenderer.invoke(WORKSPACE_CHANNELS.setWordTemplate, workspaceId, template),
+  getDesktopShortcutStatus: (workspaceId: string) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.getDesktopShortcutStatus, workspaceId),
+  createDesktopShortcut: (workspaceId: string) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.createDesktopShortcut, workspaceId),
+  updateDesktopShortcut: (workspaceId: string) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.updateDesktopShortcut, workspaceId),
+  removeDesktopShortcut: (shortcutPath: string, workspaceId: string | null) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.removeDesktopShortcut, shortcutPath, workspaceId),
   pickFolder: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickFolder),
   pickFile: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickFile),
   pickDesktopApp: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.pickDesktopApp),
@@ -88,7 +106,18 @@ const workspacesApi: WorkspacesApi = {
 
 const launchApi: LaunchApi = {
   launchWorkspace: (request: WorkspaceLaunchRequest) =>
-    ipcRenderer.invoke(LAUNCH_CHANNELS.launchWorkspace, request)
+    ipcRenderer.invoke(LAUNCH_CHANNELS.launchWorkspace, request),
+  consumePendingShortcutLaunch: () =>
+    ipcRenderer.invoke(LAUNCH_CHANNELS.consumePendingShortcutLaunch),
+  onShortcutLaunchEvent: (listener: (event: ShortcutLaunchEvent) => void) => {
+    const wrapped = (_ipcEvent: Electron.IpcRendererEvent, payload: ShortcutLaunchEvent) => {
+      listener(payload);
+    };
+    ipcRenderer.on(LAUNCH_CHANNELS.shortcutLaunchEvent, wrapped);
+    return () => {
+      ipcRenderer.removeListener(LAUNCH_CHANNELS.shortcutLaunchEvent, wrapped);
+    };
+  }
 };
 
 contextBridge.exposeInMainWorld('taskDock', {

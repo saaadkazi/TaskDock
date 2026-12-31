@@ -1,5 +1,5 @@
 import type { ResourceLaunchResult } from '../../shared/launchTypes';
-import type { AccountProfile, BrowserLinkResource } from '../../shared/types';
+import type { AccountProfile, BrowserLinkResource, ValidationResult } from '../../shared/types';
 import {
   validateBrowserUrl,
   validateChromeProfileDirectory
@@ -268,4 +268,69 @@ export async function launchBrowserLink(
 ): Promise<ResourceLaunchResult> {
   const [result] = await launchBrowserLinks([link], accounts, deps);
   return result;
+}
+
+export interface ChromeProfileTestSuccess {
+  profileDirectory: string;
+  message: string;
+}
+
+/**
+ * Safely tests a manually configured Chrome profile directory by opening a new blank
+ * (`about:blank`) Chrome window using that profile so the user can visually confirm
+ * the profile avatar.
+ * - Verifies profile directory existence first (never creates a blank profile or falls back to Default).
+ * - Never opens private URLs, restores prior tabs, inspects cookies/credentials/account contents,
+ *   or discovers profiles automatically.
+ */
+export async function testChromeProfile(
+  profileDirectory: string,
+  deps: ChromeLauncherDeps = {}
+): Promise<ValidationResult<ChromeProfileTestSuccess>> {
+  const profileSyntax = validateChromeProfileDirectory(profileDirectory);
+  if (!profileSyntax.ok) {
+    return profileSyntax;
+  }
+
+  const profileExists =
+    deps.profileDirectoryExists ??
+    ((profileDir: string) => chromeProfileDirectoryExists(profileDir, { env: deps.baseEnv }));
+
+  if (!profileExists(profileSyntax.value)) {
+    return {
+      ok: false,
+      error: `Chrome profile directory "${profileSyntax.value}" was not found on this PC. Check chrome://version in Chrome to verify the folder name; TaskDock will not create a blank profile or fall back to Default.`
+    };
+  }
+
+  const locateChrome = deps.locateChrome ?? (() => locateChromeExecutable({ env: deps.baseEnv }));
+  const chromeExe = locateChrome();
+  if (!chromeExe) {
+    return {
+      ok: false,
+      error: 'Google Chrome installation was not found on this PC.'
+    };
+  }
+
+  const runner = deps.runner ?? createDefaultProcessRunner();
+  try {
+    await runner.spawnDetached({
+      command: chromeExe,
+      args: [`--profile-directory=${profileSyntax.value}`, '--new-window', 'about:blank'],
+      env: buildCleanChildEnv(deps.baseEnv)
+    });
+
+    return {
+      ok: true,
+      value: {
+        profileDirectory: profileSyntax.value,
+        message: `Opened a new blank Chrome window for profile "${profileSyntax.value}". Check the profile avatar in the top-right corner of Chrome to confirm this is the intended account.`
+      }
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Failed to open Chrome profile "${profileSyntax.value}": ${formatErrorReason(err)}`
+    };
+  }
 }

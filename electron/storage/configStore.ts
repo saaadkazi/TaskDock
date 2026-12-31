@@ -402,4 +402,39 @@ export class ConfigStore {
 
     return { ok: true, value: validated.value };
   }
+
+  public setWorkspaceDesktopShortcutPath(
+    workspaceId: string,
+    shortcutPath: string | null
+  ): ValidationResult<Workspace> {
+    const config = this.load();
+    const wsIndex = config.workspaces.findIndex((ws) => ws.id === workspaceId);
+    if (wsIndex === -1) {
+      return { ok: false, error: `Workspace "${workspaceId}" was not found.` };
+    }
+
+    const trimmed = shortcutPath?.trim();
+    if (trimmed && !/\.lnk$/i.test(trimmed)) {
+      return { ok: false, error: 'Desktop shortcut path must end with .lnk.' };
+    }
+
+    const target = config.workspaces[wsIndex];
+    const updated: Workspace = {
+      id: target.id,
+      name: target.name,
+      resources: target.resources,
+      wordTemplate: target.wordTemplate,
+      ...(trimmed ? { desktopShortcutPath: trimmed } : {})
+    };
+
+    const nextWorkspaces = [...config.workspaces];
+    nextWorkspaces[wsIndex] = updated;
+
+    this.save({
+      ...config,
+      workspaces: nextWorkspaces
+    });
+
+    return { ok: true, value: updated };
+  }
 }

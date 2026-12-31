@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AccountSummary, AccountsApi } from '../../shared/accountsApi';
 import type { AccountReference } from '../../shared/types';
-import { validateAccountInput } from '../../shared/validation';
+import { validateAccountInput, validateChromeProfileDirectory } from '../../shared/validation';
 
 interface AccountsViewProps {
   accountsApi?: AccountsApi;
@@ -23,7 +23,10 @@ export function AccountsView({ accountsApi }: AccountsViewProps) {
   const [labelInput, setLabelInput] = useState<string>('');
   const [profileInput, setProfileInput] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [testingProfileTarget, setTestingProfileTarget] = useState<string | null>(null);
+  const [formTestSuccess, setFormTestSuccess] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [deletionBlock, setDeletionBlock] = useState<DeletionBlockNotice | null>(null);
@@ -53,6 +56,8 @@ export function AccountsView({ accountsApi }: AccountsViewProps) {
     setLabelInput('');
     setProfileInput('');
     setFormError(null);
+    setFormTestSuccess(null);
+    setActionError(null);
     setSuccessMessage(null);
     setDeletionBlock(null);
     setIsFormOpen(true);
@@ -63,6 +68,8 @@ export function AccountsView({ accountsApi }: AccountsViewProps) {
     setLabelInput(account.label);
     setProfileInput(account.chromeProfileDirectory);
     setFormError(null);
+    setFormTestSuccess(null);
+    setActionError(null);
     setSuccessMessage(null);
     setDeletionBlock(null);
     setIsFormOpen(true);
@@ -74,6 +81,70 @@ export function AccountsView({ accountsApi }: AccountsViewProps) {
     setLabelInput('');
     setProfileInput('');
     setFormError(null);
+    setFormTestSuccess(null);
+  };
+
+  const handleTestFormProfile = async () => {
+    setFormError(null);
+    setFormTestSuccess(null);
+
+    const validated = validateChromeProfileDirectory(profileInput);
+    if (!validated.ok) {
+      setFormError(validated.error);
+      return;
+    }
+
+    if (!api) {
+      setFormError('Chrome profile testing is unavailable in this environment.');
+      return;
+    }
+
+    setTestingProfileTarget('form');
+    try {
+      const result = await api.testProfile(validated.value);
+      if (!result.ok) {
+        setFormError(result.error);
+        return;
+      }
+      setFormTestSuccess(result.value.message);
+    } catch (err) {
+      setFormError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'Failed to test Chrome profile.'
+      );
+    } finally {
+      setTestingProfileTarget(null);
+    }
+  };
+
+  const handleTestSavedAccountProfile = async (account: AccountSummary) => {
+    setActionError(null);
+    setSuccessMessage(null);
+    setDeletionBlock(null);
+
+    if (!api) {
+      setActionError('Chrome profile testing is unavailable in this environment.');
+      return;
+    }
+
+    setTestingProfileTarget(account.id);
+    try {
+      const result = await api.testProfile(account.chromeProfileDirectory);
+      if (!result.ok) {
+        setActionError(result.error);
+        return;
+      }
+      setSuccessMessage(`${account.label}: ${result.value.message}`);
+    } catch (err) {
+      setActionError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'Failed to test Chrome profile.'
+      );
+    } finally {
+      setTestingProfileTarget(null);
+    }
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -183,6 +254,23 @@ export function AccountsView({ accountsApi }: AccountsViewProps) {
           </div>
         )}
 
+        {actionError && (
+          <div className="notice-banner" role="alert">
+            <div className="notice-banner-content">
+              <strong className="notice-banner-title">Chrome profile test could not open</strong>
+              <p className="notice-banner-text">{actionError}</p>
+            </div>
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => setActionError(null)}
+              aria-label="Dismiss profile test notice"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {successMessage && (
           <div className="success-banner" role="status">
             <span>{successMessage}</span>
@@ -238,6 +326,20 @@ export function AccountsView({ accountsApi }: AccountsViewProps) {
               </div>
             )}
 
+            {formTestSuccess && (
+              <div className="success-banner" role="status">
+                <span>{formTestSuccess}</span>
+                <button
+                  type="button"
+                  className="btn-link"
+                  onClick={() => setFormTestSuccess(null)}
+                  aria-label="Dismiss profile test confirmation"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div className="form-field">
               <label htmlFor="account-label" className="form-label">
                 Gmail address or account label
@@ -259,19 +361,34 @@ export function AccountsView({ accountsApi }: AccountsViewProps) {
               <label htmlFor="chrome-profile-dir" className="form-label">
                 Chrome profile directory
               </label>
-              <input
-                id="chrome-profile-dir"
-                name="chromeProfileDirectory"
-                type="text"
-                className="form-input"
-                value={profileInput}
-                onChange={(e) => setProfileInput(e.target.value)}
-                placeholder="e.g., Default or Profile 1"
-                autoComplete="off"
-                required
-              />
+              <div className="input-with-button">
+                <input
+                  id="chrome-profile-dir"
+                  name="chromeProfileDirectory"
+                  type="text"
+                  className="form-input"
+                  value={profileInput}
+                  onChange={(e) => {
+                    setProfileInput(e.target.value);
+                    setFormTestSuccess(null);
+                  }}
+                  placeholder="e.g., Default or Profile 1"
+                  autoComplete="off"
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleTestFormProfile()}
+                  disabled={testingProfileTarget !== null}
+                >
+                  {testingProfileTarget === 'form' ? 'Testing...' : 'Test Profile'}
+                </button>
+              </div>
               <span className="form-hint">
-                Enter the exact existing Chrome profile folder name manually.
+                Enter the exact existing Chrome profile folder name manually. Use Test Profile to
+                open a new blank Chrome window and visually confirm the profile avatar before
+                saving.
               </span>
             </div>
 
@@ -334,6 +451,14 @@ export function AccountsView({ accountsApi }: AccountsViewProps) {
                   </div>
 
                   <div className="account-row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void handleTestSavedAccountProfile(account)}
+                      disabled={testingProfileTarget !== null}
+                    >
+                      {testingProfileTarget === account.id ? 'Testing...' : 'Test Profile'}
+                    </button>
                     <button
                       type="button"
                       className="btn btn-secondary"
