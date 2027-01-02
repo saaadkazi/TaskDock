@@ -6,6 +6,7 @@ interface ModalDialogProps {
   badge?: string;
   onClose: () => void;
   disableClose?: boolean;
+  panelClassName?: string;
   children: ReactNode;
 }
 
@@ -14,6 +15,7 @@ export function ModalDialog({
   badge,
   onClose,
   disableClose = false,
+  panelClassName,
   children
 }: ModalDialogProps) {
   const titleId = useId();
@@ -39,7 +41,12 @@ export function ModalDialog({
         }
       }}
     >
-      <div className="modal-panel" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div
+        className={panelClassName ? `modal-panel ${panelClassName}` : 'modal-panel'}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         <header className="modal-header">
           <div className="modal-header-text">
             <h2 id={titleId} className="modal-title">

@@ -1,7 +1,11 @@
 import { spawn } from 'node:child_process';
 import {
+  DAVID_ONECORE_PROVIDER,
+  DAVID_ONECORE_UNAVAILABLE_MESSAGE,
+  DAVID_ONECORE_VOICE_ID,
   DEFAULT_VOICE_RATE,
   DEFAULT_VOICE_VOLUME,
+  isAllowedTaskDockVoice,
   mapRateToOneCoreSpeakingRate,
   type LocalVoiceInfo,
   type VoiceProvider,
@@ -41,14 +45,15 @@ export interface LocalVoiceServiceDeps {
 }
 
 /**
- * Static, hidden local PowerShell script strictly for Windows speech synthesis and voice discovery.
+ * Static, hidden local PowerShell script strictly for Windows OneCore speech synthesis.
  * - ALL dynamic user inputs arrive as UTF-8 JSON on stdin (zero shell interpolation).
  * - Never opens a visible terminal, never executes workspace commands, never acts as a terminal fallback.
- * - Primary provider: Windows OneCore/WinRT (Windows.Media.SpeechSynthesis, in-memory WAV via SoundPlayer).
- * - Fallback provider: Windows SAPI 5 (System.Speech.Synthesis.SpeechSynthesizer).
+ * - Matches voices strictly by exact WinRT token ID (never display name).
+ * - Never falls back to SAPI 5 or another voice when the requested voice is unavailable.
  */
 export const LOCAL_SPEECH_BRIDGE_SCRIPT = [
   '$ErrorActionPreference = "Stop"',
+  '$ProgressPreference = "SilentlyContinue"',
   '[Console]::InputEncoding = [System.Text.Encoding]::UTF8',
   '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
   '$rawInput = [Console]::In.ReadToEnd()',
@@ -74,43 +79,22 @@ export const LOCAL_SPEECH_BRIDGE_SCRIPT = [
   '  } catch { }',
   '  return $list',
   '}',
-  'function Get-Sapi5Voices {',
-  '  $list = @()',
-  '  try {',
-  '    Add-Type -AssemblyName System.Speech | Out-Null',
-  '    $s = New-Object System.Speech.Synthesis.SpeechSynthesizer',
-  '    $defName = $s.Voice.Name',
-  '    foreach ($info in $s.GetInstalledVoices()) {',
-  '      if (-not $info.Enabled) { continue }',
-  '      $v = $info.VoiceInfo',
-  '      $list += [pscustomobject]@{',
-  '        id = "sapi5:" + $v.Name',
-  '        name = [string]$v.Name',
-  '        displayName = [string]$v.Name',
-  '        language = [string]$v.Culture.Name',
-  '        gender = [string]$v.Gender',
-  '        provider = "sapi5"',
-  '        isDefault = ($v.Name -eq $defName)',
-  '      }',
-  '    }',
-  '    $s.Dispose()',
-  '  } catch { }',
-  '  return $list',
-  '}',
   'function Speak-OneCore($text, $voiceId, $speakingRate, $volume) {',
+  '  if (-not $voiceId -or -not $voiceId.StartsWith("onecore:")) {',
+  '    throw "Requested OneCore voice ID is missing or invalid."',
+  '  }',
   '  Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null',
   '  $null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType=WindowsRuntime]',
   '  $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {',
-  '    $_.Name -eq "AsTask" -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq "IAsyncOperation`1"',
+  "    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'",
   '  })[0]',
+  '  if ($null -eq $asTaskGeneric) { throw "Could not resolve WinRT IAsyncOperation<T> AsTask helper." }',
   '  $synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer',
   '  try {',
-  '    if ($voiceId -and $voiceId.StartsWith("onecore:")) {',
-  '      $rawId = $voiceId.Substring(8)',
-  '      $match = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.Id -eq $rawId -or $_.DisplayName -eq $rawId } | Select-Object -First 1',
-  '      if ($null -eq $match) { throw "Requested OneCore voice was not found." }',
-  '      $synth.Voice = $match',
-  '    }',
+  '    $rawId = $voiceId.Substring(8)',
+  '    $match = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.Id -eq $rawId } | Select-Object -First 1',
+  '    if ($null -eq $match) { throw "Requested OneCore voice was not found." }',
+  '    $synth.Voice = $match',
   '    if ($null -ne $speakingRate) { $synth.Options.SpeakingRate = [double]$speakingRate }',
   '    if ($null -ne $volume) { $synth.Options.AudioVolume = [Math]::Max(0.0, [Math]::Min(1.0, ([double]$volume / 100.0))) }',
   '    $op = $synth.SynthesizeTextToStreamAsync([string]$text)',
@@ -122,6 +106,7 @@ export const LOCAL_SPEECH_BRIDGE_SCRIPT = [
   '    $ms = New-Object System.IO.MemoryStream',
   '    try {',
   '      $reader.CopyTo($ms)',
+  '      if ($ms.Length -le 0) { throw "OneCore synthesis returned an empty audio stream." }',
   '      $ms.Position = 0',
   '      $player = New-Object System.Media.SoundPlayer($ms)',
   '      try { $player.PlaySync() } finally { $player.Dispose() }',
@@ -134,51 +119,24 @@ export const LOCAL_SPEECH_BRIDGE_SCRIPT = [
   '    $synth.Dispose()',
   '  }',
   '}',
-  'function Speak-Sapi5($text, $voiceId, $rate, $volume) {',
-  '  Add-Type -AssemblyName System.Speech | Out-Null',
-  '  $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer',
-  '  try {',
-  '    if ($voiceId -and $voiceId.StartsWith("sapi5:")) {',
-  '      $rawName = $voiceId.Substring(6)',
-  '      $synth.SelectVoice([string]$rawName)',
-  '    }',
-  '    if ($null -ne $rate) { $synth.Rate = [Math]::Max(-10, [Math]::Min(10, [int]$rate)) }',
-  '    if ($null -ne $volume) { $synth.Volume = [Math]::Max(0, [Math]::Min(100, [int]$volume)) }',
-  '    $synth.Speak([string]$text)',
-  '  } finally {',
-  '    $synth.Dispose()',
-  '  }',
-  '}',
   'if ($req.mode -eq "list") {',
-  '  $all = @()',
-  '  $all += @(Get-OneCoreVoices)',
-  '  $all += @(Get-Sapi5Voices)',
+  '  $all = @(Get-OneCoreVoices)',
   '  [Console]::Out.Write((ConvertTo-Json -InputObject @($all) -Compress -Depth 4))',
   '  exit 0',
   '}',
   'if ($req.mode -eq "speak") {',
   '  $text = [string]$req.text',
   '  if ([string]::IsNullOrWhiteSpace($text)) { exit 0 }',
-  '  $order = @($req.providerOrder)',
-  '  if ($order.Count -eq 0) { $order = @("onecore", "sapi5") }',
-  '  $errors = @()',
-  '  foreach ($provider in $order) {',
-  '    try {',
-  '      if ($provider -eq "onecore") {',
-  '        Speak-OneCore $text $req.voiceId $req.speakingRate $req.volume',
-  '        [Console]::Out.Write((ConvertTo-Json @{ ok = $true; provider = "onecore" } -Compress))',
-  '        exit 0',
-  '      } elseif ($provider -eq "sapi5") {',
-  '        Speak-Sapi5 $text $req.voiceId $req.rate $req.volume',
-  '        [Console]::Out.Write((ConvertTo-Json @{ ok = $true; provider = "sapi5" } -Compress))',
-  '        exit 0',
-  '      }',
-  '    } catch {',
-  '      $errors += ($provider + ": " + $_.Exception.Message)',
-  '    }',
+  '  try {',
+  '    Speak-OneCore $text $req.voiceId $req.speakingRate $req.volume',
+  '    $out = @{ ok = $true; provider = "onecore"; playbackCompleted = $true; fallbackUsed = $false }',
+  '    [Console]::Out.Write((ConvertTo-Json $out -Compress))',
+  '    exit 0',
+  '  } catch {',
+  '    $errMsg = "onecore: " + $_.Exception.Message',
+  '    [Console]::Out.Write((ConvertTo-Json @{ ok = $false; playbackCompleted = $false; error = $errMsg } -Compress))',
+  '    exit 1',
   '  }',
-  '  [Console]::Out.Write((ConvertTo-Json @{ ok = $false; error = ($errors -join " | ") } -Compress))',
-  '  exit 1',
   '}',
   'throw ("Unsupported speech bridge mode: " + [string]$req.mode)'
 ].join('\n');
@@ -262,11 +220,9 @@ export function createDefaultSpeechBridgeRunner(): SpeechBridgeRunner {
   };
 }
 
-function resolveProviderOrder(voiceId?: string): VoiceProvider[] {
-  if (voiceId && voiceId.startsWith('sapi5:')) {
-    return ['sapi5', 'onecore'];
-  }
-  return ['onecore', 'sapi5'];
+function resolveProviderOrder(): VoiceProvider[] {
+  // TaskDock uses only Microsoft David (en-US, Male — OneCore); never fall back to another provider.
+  return [DAVID_ONECORE_PROVIDER];
 }
 
 function parseVoiceList(rawStdout: string): LocalVoiceInfo[] {
@@ -287,6 +243,8 @@ function parseVoiceList(rawStdout: string): LocalVoiceInfo[] {
     const provider: VoiceProvider | null =
       obj.provider === 'onecore' || obj.provider === 'sapi5' ? obj.provider : null;
     if (!id || !name || !provider || seenIds.has(id)) continue;
+    // Strictly keep only Microsoft David (en-US, Male — OneCore) by exact provider + ID.
+    if (!isAllowedTaskDockVoice({ id, provider })) continue;
     seenIds.add(id);
     voices.push({
       id,
@@ -377,8 +335,8 @@ export function createLocalVoiceService(deps: LocalVoiceServiceDeps = {}): Local
     const payload: SpeechBridgeRequest = {
       mode: 'speak',
       text: cleanedText,
-      ...(options.voiceId?.trim() ? { voiceId: options.voiceId.trim() } : {}),
-      providerOrder: resolveProviderOrder(options.voiceId?.trim()),
+      voiceId: DAVID_ONECORE_VOICE_ID,
+      providerOrder: resolveProviderOrder(),
       rate,
       speakingRate: mapRateToOneCoreSpeakingRate(rate),
       volume
@@ -401,26 +359,60 @@ export function createLocalVoiceService(deps: LocalVoiceServiceDeps = {}): Local
           const parsed = JSON.parse(res.stdout.trim()) as {
             ok?: boolean;
             provider?: VoiceProvider;
+            playbackCompleted?: boolean;
+            fallbackUsed?: boolean;
+            primaryError?: string;
             error?: string;
           };
-          if (parsed.ok === true) {
-            return { ok: true, ...(parsed.provider ? { provider: parsed.provider } : {}) };
+          if (
+            parsed.ok === true &&
+            parsed.playbackCompleted === true &&
+            (!parsed.provider || parsed.provider === DAVID_ONECORE_PROVIDER)
+          ) {
+            return {
+              ok: true,
+              playbackCompleted: true,
+              provider: DAVID_ONECORE_PROVIDER,
+              ...(parsed.fallbackUsed === true ? { fallbackUsed: true } : {}),
+              ...(parsed.primaryError ? { primaryError: parsed.primaryError } : {})
+            };
           }
+          if (parsed.ok === true && parsed.provider && parsed.provider !== DAVID_ONECORE_PROVIDER) {
+            return {
+              ok: false,
+              playbackCompleted: false,
+              error: DAVID_ONECORE_UNAVAILABLE_MESSAGE
+            };
+          }
+          if (parsed.ok === true) {
+            return {
+              ok: false,
+              playbackCompleted: false,
+              error:
+                'Speech synthesis finished, but audio playback to the Windows output device was not confirmed.'
+            };
+          }
+          const rawError =
+            parsed.error || res.stderr.trim() || `Speech failed (exit code ${res.exitCode}).`;
           return {
             ok: false,
-            error: parsed.error || res.stderr.trim() || `Speech failed (exit code ${res.exitCode}).`
+            playbackCompleted: false,
+            error: /not found|not available/i.test(rawError)
+              ? DAVID_ONECORE_UNAVAILABLE_MESSAGE
+              : rawError
           };
         } catch {
-          // Fall through to generic exit code result
+          // Fall through to unconfirmed-playback error result
         }
       }
 
-      if (res.exitCode === 0) {
-        return { ok: true };
-      }
       return {
         ok: false,
-        error: res.stderr.trim() || `Speech bridge exited with code ${res.exitCode}.`
+        playbackCompleted: false,
+        error:
+          res.exitCode === 0
+            ? 'Speech process exited without confirming audio playback completed.'
+            : res.stderr.trim() || `Speech bridge exited with code ${res.exitCode}.`
       };
     } catch (err) {
       if (activeRunId !== runId) {

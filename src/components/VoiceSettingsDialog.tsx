@@ -1,9 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { UserVoiceSettings } from '../../shared/types';
 import {
+  DAVID_ONECORE_DISPLAY_LABEL,
+  DAVID_ONECORE_PROVIDER,
+  DAVID_ONECORE_UNAVAILABLE_MESSAGE,
+  DAVID_ONECORE_VOICE_ID,
   DEFAULT_VOICE_OPENING_LINE,
   DEFAULT_VOICE_RATE,
   DEFAULT_VOICE_VOLUME,
+  isAllowedTaskDockVoice,
+  isDavidOneCoreVoiceId,
   substituteVoiceTokens,
   type LocalVoiceInfo
 } from '../../shared/voice';
@@ -33,7 +39,6 @@ export function VoiceSettingsDialog({
   onClose
 }: VoiceSettingsDialogProps) {
   const [preferredName, setPreferredName] = useState<string>('');
-  const [voiceId, setVoiceId] = useState<string>('');
   const [rate, setRate] = useState<number>(DEFAULT_VOICE_RATE);
   const [volume, setVolume] = useState<number>(DEFAULT_VOICE_VOLUME);
   const [saving, setSaving] = useState<boolean>(false);
@@ -42,10 +47,15 @@ export function VoiceSettingsDialog({
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
+  const davidVoice = availableVoices.find(isAllowedTaskDockVoice);
+  const davidAvailable = Boolean(davidVoice);
+  const davidUnavailable = voicesLoaded && !davidAvailable;
+  const savedVoiceId = initialSettings?.voiceId?.trim() ?? '';
+  const hasOtherSavedVoice = savedVoiceId.length > 0 && !isDavidOneCoreVoiceId(savedVoiceId);
+
   useEffect(() => {
     if (!open) return;
     setPreferredName(initialSettings?.preferredName ?? '');
-    setVoiceId(initialSettings?.voiceId ?? '');
     setRate(initialSettings?.rate ?? DEFAULT_VOICE_RATE);
     setVolume(initialSettings?.volume ?? DEFAULT_VOICE_VOLUME);
     setError(null);
@@ -83,10 +93,8 @@ export function VoiceSettingsDialog({
       setError('Local voice playback is unavailable in this environment.');
       return;
     }
-    if (voicesLoaded && availableVoices.length === 0) {
-      setError(
-        'No local Windows voices were detected on this PC. Workspace launches will continue to work normally without speech.'
-      );
+    if (davidUnavailable) {
+      setError(DAVID_ONECORE_UNAVAILABLE_MESSAGE);
       return;
     }
 
@@ -98,7 +106,7 @@ export function VoiceSettingsDialog({
     setPreviewing(true);
     try {
       const res = await voiceApi.preview(sampleText, {
-        ...(voiceId.trim() ? { voiceId: voiceId.trim() } : {}),
+        voiceId: DAVID_ONECORE_VOICE_ID,
         rate,
         volume
       });
@@ -106,13 +114,21 @@ export function VoiceSettingsDialog({
         setError(res.error);
         return;
       }
-      if (!res.value.cancelled) {
-        setStatusMessage(
-          res.value.provider
-            ? `Played preview using local Windows ${res.value.provider === 'onecore' ? 'OneCore' : 'SAPI 5'} voice.`
-            : 'Played voice preview.'
-        );
+      if (res.value.cancelled) {
+        return;
       }
+      if (res.value.playbackCompleted !== true) {
+        setError(
+          res.value.error ||
+            'Audio playback could not be confirmed on your Windows output device.'
+        );
+        return;
+      }
+      if (res.value.fallbackUsed || (res.value.provider && res.value.provider !== DAVID_ONECORE_PROVIDER)) {
+        setError(DAVID_ONECORE_UNAVAILABLE_MESSAGE);
+        return;
+      }
+      setStatusMessage(`Played preview using ${DAVID_ONECORE_DISPLAY_LABEL}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to preview voice.');
     } finally {
@@ -136,9 +152,17 @@ export function VoiceSettingsDialog({
       return;
     }
 
+    // Use Microsoft David (OneCore) when available; never silently overwrite an existing
+    // saved voice ID when David OneCore is unavailable.
+    const nextVoiceId = davidAvailable
+      ? DAVID_ONECORE_VOICE_ID
+      : savedVoiceId.length > 0
+        ? savedVoiceId
+        : undefined;
+
     const payload: UserVoiceSettings = {
       ...(preferredName.trim() ? { preferredName: preferredName.trim() } : {}),
-      ...(voiceId.trim() ? { voiceId: voiceId.trim() } : {}),
+      ...(nextVoiceId ? { voiceId: nextVoiceId } : {}),
       rate,
       volume
     };
@@ -157,43 +181,34 @@ export function VoiceSettingsDialog({
     }
   };
 
-  const hasNoVoices = voicesLoaded && availableVoices.length === 0;
-  const savedVoiceMissing =
-    voicesLoaded &&
-    voiceId.trim().length > 0 &&
-    !availableVoices.some((v) => v.id === voiceId.trim());
-
   return (
     <ModalDialog
       title="Voice Settings"
       badge="Local Windows Speech"
       onClose={handleClose}
       disableClose={saving}
+      panelClassName="voice-modal-panel"
     >
-      <form className="form-card" onSubmit={handleSave} noValidate>
+      <form className="voice-modal-form" onSubmit={handleSave} noValidate>
         <p className="voice-privacy-note">
-          Uses built-in Windows OneCore/WinRT and SAPI 5 speech locally. No microphone, cloud voice
-          service, background listening, voice downloads, or third-party TTS installs.
+          Uses built-in Windows OneCore/WinRT speech locally ({DAVID_ONECORE_DISPLAY_LABEL} only).
+          No microphone, cloud voice service, background listening, voice downloads, or third-party
+          TTS installs.
         </p>
 
-        {hasNoVoices && (
+        {davidUnavailable && (
           <div className="notice-banner notice-banner-compact" role="status">
             <div className="notice-banner-content">
-              <strong className="notice-banner-title">No local Windows voices found</strong>
+              <strong className="notice-banner-title">
+                {DAVID_ONECORE_DISPLAY_LABEL} is unavailable
+              </strong>
               <p className="notice-banner-text">
-                TaskDock did not find any usable OneCore or SAPI 5 voices on this PC. Workspace
-                launches will continue normally without voice announcements.
+                {DAVID_ONECORE_UNAVAILABLE_MESSAGE}
+                {hasOtherSavedVoice
+                  ? ' Your existing saved voice selection is preserved and will not be overwritten until Microsoft David (en-US, Male — OneCore) is available.'
+                  : ''}
               </p>
             </div>
-          </div>
-        )}
-
-        {savedVoiceMissing && (
-          <div className="notice-banner notice-banner-compact" role="status">
-            <p className="notice-banner-text">
-              Your previously selected voice is not installed on this PC. Choose a discovered local
-              voice or switch to System default.
-            </p>
           </div>
         )}
 
@@ -209,93 +224,127 @@ export function VoiceSettingsDialog({
           </div>
         )}
 
-        <div className="form-field">
-          <label htmlFor="voice-preferred-name" className="form-label">
-            Preferred spoken name
-          </label>
-          <input
-            id="voice-preferred-name"
-            type="text"
-            className="form-input"
-            value={preferredName}
-            onChange={(e) => setPreferredName(e.target.value)}
-            placeholder="Enter the name you want TaskDock to speak"
-            autoComplete="off"
-          />
-          <span className="form-hint">
-            Used for <code>{'{name}'}</code> in announcements. Newly created workspaces enable
-            Voice Announcements by default once this name is set.
-          </span>
-        </div>
+        <section className="voice-group-card" aria-labelledby="voice-group-speaker">
+          <div className="voice-group-header">
+            <h3 id="voice-group-speaker" className="voice-group-title">
+              Speaker &amp; Voice
+            </h3>
+          </div>
 
-        <div className="form-field">
-          <div className="voice-label-row">
-            <label htmlFor="voice-select" className="form-label">
-              Local Windows voice
+          <div className="form-field">
+            <label htmlFor="voice-preferred-name" className="form-label">
+              Preferred spoken name
             </label>
-            <button
-              type="button"
-              className="btn-link"
-              onClick={() => void handleRefresh()}
-              disabled={refreshing || !voiceApi}
+            <input
+              id="voice-preferred-name"
+              type="text"
+              className="form-input"
+              value={preferredName}
+              onChange={(e) => setPreferredName(e.target.value)}
+              placeholder="Enter the name you want TaskDock to speak"
+              autoComplete="off"
+            />
+            <span className="form-hint">
+              Used for <code className="voice-inline-code">{'{name}'}</code> in announcements. Newly
+              created workspaces enable Voice Announcements by default once this name is set.
+            </span>
+          </div>
+
+          <div className="form-field">
+            <div className="voice-label-row">
+              <label htmlFor="voice-select" className="form-label">
+                Local Windows voice
+              </label>
+              <button
+                type="button"
+                className="btn-link"
+                onClick={() => void handleRefresh()}
+                disabled={refreshing || !voiceApi}
+              >
+                {refreshing ? 'Refreshing...' : 'Refresh voices'}
+              </button>
+            </div>
+            <select
+              id="voice-select"
+              className="form-input voice-select-input"
+              value={davidAvailable ? DAVID_ONECORE_VOICE_ID : savedVoiceId || DAVID_ONECORE_VOICE_ID}
+              disabled={!davidAvailable}
+              onChange={() => undefined}
             >
-              {refreshing ? 'Refreshing...' : 'Refresh voices'}
-            </button>
+              {davidAvailable ? (
+                <option value={DAVID_ONECORE_VOICE_ID}>{DAVID_ONECORE_DISPLAY_LABEL}</option>
+              ) : voicesLoaded ? (
+                <option value={savedVoiceId || DAVID_ONECORE_VOICE_ID}>
+                  {DAVID_ONECORE_DISPLAY_LABEL} (unavailable on this PC)
+                </option>
+              ) : (
+                <option value={savedVoiceId || DAVID_ONECORE_VOICE_ID}>
+                  Checking {DAVID_ONECORE_DISPLAY_LABEL}...
+                </option>
+              )}
+            </select>
           </div>
-          <select
-            id="voice-select"
-            className="form-input"
-            value={voiceId}
-            onChange={(e) => setVoiceId(e.target.value)}
-          >
-            <option value="">System default (automatic OneCore / SAPI 5)</option>
-            {savedVoiceMissing && (
-              <option value={voiceId}>{voiceId} (unavailable on this PC)</option>
-            )}
-            {availableVoices.map((voice) => (
-              <option key={voice.id} value={voice.id}>
-                {voice.displayName} ({voice.language || 'local'}, {voice.gender || 'voice'} —{' '}
-                {voice.provider === 'onecore' ? 'OneCore' : 'SAPI 5'})
-              </option>
-            ))}
-          </select>
-        </div>
+        </section>
 
-        <div className="voice-sliders-grid">
-          <div className="form-field">
-            <label htmlFor="voice-rate-range" className="form-label">
-              Speech rate: <span className="voice-value-pill">{rate > 0 ? `+${rate}` : rate}</span>
-            </label>
-            <input
-              id="voice-rate-range"
-              type="range"
-              min={-10}
-              max={10}
-              step={1}
-              value={rate}
-              onChange={(e) => setRate(Number(e.target.value))}
-              className="voice-range-input"
-            />
+        <section className="voice-group-card" aria-labelledby="voice-group-tuning">
+          <div className="voice-group-header">
+            <h3 id="voice-group-tuning" className="voice-group-title">
+              Playback Tuning
+            </h3>
           </div>
 
-          <div className="form-field">
-            <label htmlFor="voice-volume-range" className="form-label">
-              Volume: <span className="voice-value-pill">{volume}%</span>
-            </label>
-            <input
-              id="voice-volume-range"
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={volume}
-              onChange={(e) => setVolume(Number(e.target.value))}
-              className="voice-range-input"
-            />
-          </div>
-        </div>
+          <div className="voice-sliders-grid">
+            <div className="voice-slider-card">
+              <div className="voice-label-row">
+                <label htmlFor="voice-rate-range" className="form-label">
+                  Speech rate
+                </label>
+                <span className="voice-value-pill">{rate > 0 ? `+${rate}` : rate}</span>
+              </div>
+              <input
+                id="voice-rate-range"
+                type="range"
+                min={-10}
+                max={10}
+                step={1}
+                value={rate}
+                onChange={(e) => setRate(Number(e.target.value))}
+                className="voice-range-input"
+              />
+              <div className="voice-range-scale" aria-hidden="true">
+                <span>Slower</span>
+                <span>Normal</span>
+                <span>Faster</span>
+              </div>
+            </div>
 
-        <div className="voice-test-row">
+            <div className="voice-slider-card">
+              <div className="voice-label-row">
+                <label htmlFor="voice-volume-range" className="form-label">
+                  Volume
+                </label>
+                <span className="voice-value-pill">{volume}%</span>
+              </div>
+              <input
+                id="voice-volume-range"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={volume}
+                onChange={(e) => setVolume(Number(e.target.value))}
+                className="voice-range-input"
+              />
+              <div className="voice-range-scale" aria-hidden="true">
+                <span>0%</span>
+                <span>50%</span>
+                <span>100%</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div className="voice-preview-bar">
           {previewing ? (
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleStopPreview}>
               Stop Preview
@@ -311,12 +360,12 @@ export function VoiceSettingsDialog({
               <span>Test Voice</span>
             </button>
           )}
-          <span className="form-hint">
+          <span className="voice-preview-hint">
             Previews using the default opening sentence with your current settings.
           </span>
         </div>
 
-        <div className="form-actions">
+        <div className="form-actions voice-modal-footer">
           <button type="button" className="btn btn-secondary" onClick={handleClose} disabled={saving}>
             Cancel
           </button>

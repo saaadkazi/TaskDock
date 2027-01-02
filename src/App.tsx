@@ -3,7 +3,7 @@ import type { AccountsApi } from '../shared/accountsApi';
 import type { CompanionApi, CompanionExtensionStatus } from '../shared/companionApi';
 import type { LaunchApi, ShortcutLaunchEvent } from '../shared/launchApi';
 import type { UserVoiceSettings, Workspace } from '../shared/types';
-import type { LocalVoiceInfo } from '../shared/voice';
+import { isAllowedTaskDockVoice, type LocalVoiceInfo } from '../shared/voice';
 import type { VoiceApi } from '../shared/voiceApi';
 import type { WorkspacesApi } from '../shared/workspacesApi';
 import taskDockLogo from './assets/taskdock-logo.svg';
@@ -103,12 +103,16 @@ export function App({
     }
     const res = await resolvedVoiceApi.listVoices();
     if (res.ok) {
-      setAvailableVoices(res.value);
+      const filtered = res.value.filter(isAllowedTaskDockVoice);
+      setAvailableVoices(filtered);
+      if (filtered.length > 0) {
+        await refreshVoiceSettings();
+      }
     } else {
       setAvailableVoices([]);
     }
     setVoicesLoaded(true);
-  }, [resolvedVoiceApi]);
+  }, [resolvedVoiceApi, refreshVoiceSettings]);
 
   useEffect(() => {
     void refreshSidebarWorkspaces();

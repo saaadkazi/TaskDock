@@ -13,7 +13,12 @@ import {
 import { CONFIG_FILE_NAME } from '../electron/storage/configPath';
 import { ConfigStore } from '../electron/storage/configStore';
 import type { LocalVoiceService } from '../electron/voice/localVoiceService';
-import type { LocalVoiceInfo } from '../shared/voice';
+import {
+  DAVID_ONECORE_DISPLAY_LABEL,
+  DAVID_ONECORE_UNAVAILABLE_MESSAGE,
+  DAVID_ONECORE_VOICE_ID,
+  type LocalVoiceInfo
+} from '../shared/voice';
 import { App } from '../src/App';
 
 const tempDirs: string[] = [];
@@ -23,6 +28,16 @@ const noopPickers: WorkspaceDialogPickers = {
   pickFile: async () => null,
   pickDesktopApp: async () => null,
   pickDocxFile: async () => null
+};
+
+const DAVID_ONECORE_VOICE: LocalVoiceInfo = {
+  id: DAVID_ONECORE_VOICE_ID,
+  name: 'Microsoft David',
+  displayName: 'Microsoft David',
+  language: 'en-US',
+  gender: 'Male',
+  provider: 'onecore',
+  isDefault: true
 };
 
 function createFixture() {
@@ -41,7 +56,8 @@ function createMockVoiceService(
 ): LocalVoiceService {
   const defaultSpeak: LocalVoiceService['speak'] = async () => ({
     ok: true,
-    provider: 'onecore'
+    provider: 'onecore',
+    playbackCompleted: true
   });
   return {
     listVoices: vi.fn(async () => voices),
@@ -60,30 +76,42 @@ afterEach(() => {
   }
 });
 
-describe('Voice Announcements Subphase C — Global & Per-Workspace UI, Discovery, Preview & Persistence', () => {
-  it('saves global spoken name/voice/rate/volume, defaults new workspaces ON after name is set, supports custom sentences/reset/preview, and persists across restarts', async () => {
+describe('Voice Announcements Subphase C — David OneCore Only, Migration, Unavailable Handling & UI', () => {
+  it('shows only Microsoft David (en-US, Male — OneCore) in the dropdown, filters out all other voices by exact provider+ID, and persists settings across restarts', async () => {
     const user = userEvent.setup();
     const { configPath, store } = createFixture();
-    const mockVoices: LocalVoiceInfo[] = [
+    const mixedVoices: LocalVoiceInfo[] = [
+      // Wrong provider with same display name -> must NOT appear
       {
-        id: 'onecore:test-alpha',
-        name: 'Voice Alpha',
-        displayName: 'Voice Alpha',
+        id: 'sapi5:Microsoft David',
+        name: 'Microsoft David',
+        displayName: 'Microsoft David',
         language: 'en-US',
-        gender: 'Female',
-        provider: 'onecore',
-        isDefault: true
-      },
-      {
-        id: 'sapi5:Voice Beta',
-        name: 'Voice Beta',
-        displayName: 'Voice Beta',
-        language: 'en-GB',
         gender: 'Male',
         provider: 'sapi5'
+      },
+      // Wrong token ID with same provider and display name -> must NOT appear
+      {
+        id: 'onecore:other-david-token',
+        name: 'Microsoft David',
+        displayName: 'Microsoft David',
+        language: 'en-US',
+        gender: 'Male',
+        provider: 'onecore'
+      },
+      // Exact approved voice -> ONLY selectable option
+      DAVID_ONECORE_VOICE,
+      // Other OneCore voice -> must NOT appear
+      {
+        id: 'onecore:HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V110_enUS_ZiraM',
+        name: 'Microsoft Zira',
+        displayName: 'Microsoft Zira',
+        language: 'en-US',
+        gender: 'Female',
+        provider: 'onecore'
       }
     ];
-    const voiceService = createMockVoiceService(mockVoices);
+    const voiceService = createMockVoiceService(mixedVoices);
 
     const { unmount } = render(
       <App
@@ -93,24 +121,31 @@ describe('Voice Announcements Subphase C — Global & Per-Workspace UI, Discover
       />
     );
 
-    // 1. Open Global Voice Settings -> starts empty with zero hard-coded names or PC voice lists
+    // 1. Open Global Voice Settings -> ONLY Microsoft David (en-US, Male — OneCore) option exists
     await user.click(screen.getByRole('button', { name: 'Voice Settings' }));
     const dialog = await screen.findByRole('dialog', { name: /Voice Settings/i });
     const nameInput = within(dialog).getByLabelText('Preferred spoken name') as HTMLInputElement;
     expect(nameInput.value).toBe('');
-    expect(within(dialog).getByRole('option', { name: /Voice Alpha/ })).toBeInTheDocument();
-    expect(within(dialog).getByRole('option', { name: /Voice Beta/ })).toBeInTheDocument();
 
-    // Enter name, select discovered voice, preview via Test Voice (mocked — zero audio played), and save
+    const select = within(dialog).getByLabelText('Local Windows voice') as HTMLSelectElement;
+    const options = within(select).getAllByRole('option');
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent(DAVID_ONECORE_DISPLAY_LABEL);
+    expect(options[0]).toHaveValue(DAVID_ONECORE_VOICE_ID);
+    expect(within(dialog).queryByRole('option', { name: /System default/i })).toBeNull();
+    expect(within(dialog).queryByRole('option', { name: /Zira/i })).toBeNull();
+
+    // Enter name, preview via Test Voice (mocked — zero audio played), and save
     await user.type(nameInput, 'Alex');
-    await user.selectOptions(within(dialog).getByLabelText('Local Windows voice'), 'onecore:test-alpha');
     await user.click(within(dialog).getByRole('button', { name: 'Test Voice' }));
     expect(voiceService.speak).toHaveBeenCalledWith(
       'Hey, Alex. Your Sample workspace is opening. Getting your tools ready.',
-      expect.objectContaining({ voiceId: 'onecore:test-alpha', rate: 0, volume: 100 })
+      expect.objectContaining({ voiceId: DAVID_ONECORE_VOICE_ID, rate: 0, volume: 100 })
     );
     expect(
-      await within(dialog).findByText(/Played preview using local Windows OneCore voice/i)
+      await within(dialog).findByText(
+        /Played preview using Microsoft David \(en-US, Male — OneCore\)/i
+      )
     ).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Save Settings' }));
@@ -148,7 +183,7 @@ describe('Voice Announcements Subphase C — Global & Per-Workspace UI, Discover
     await user.click(previewButtons[0]);
     expect(voiceService.speak).toHaveBeenLastCalledWith(
       'Let us start Focus Lab, Alex.',
-      expect.objectContaining({ voiceId: 'onecore:test-alpha' })
+      expect.objectContaining({ voiceId: DAVID_ONECORE_VOICE_ID })
     );
 
     // Reset opening line back to default
@@ -168,11 +203,12 @@ describe('Voice Announcements Subphase C — Global & Per-Workspace UI, Discover
     // 3. Simulate restart with fresh ConfigStore
     unmount();
     const restartedStore = new ConfigStore(configPath);
+    expect(restartedStore.load().voiceSettings?.voiceId).toBe(DAVID_ONECORE_VOICE_ID);
     render(
       <App
         accountsApi={createAccountHandlers(restartedStore)}
         workspacesApi={createWorkspaceHandlers(restartedStore, noopPickers)}
-        voiceApi={createVoiceHandlers(restartedStore, createMockVoiceService(mockVoices))}
+        voiceApi={createVoiceHandlers(restartedStore, createMockVoiceService([DAVID_ONECORE_VOICE]))}
       />
     );
 
@@ -187,55 +223,122 @@ describe('Voice Announcements Subphase C — Global & Per-Workspace UI, Discover
     );
   });
 
-  it('shows clear feedback when no local Windows voices are available or preview fails without crashing', async () => {
+  it('migrates an existing non-David saved voice to David OneCore when available while preserving name, rate, and volume', async () => {
+    const { store } = createFixture();
+    store.setVoiceSettings({
+      preferredName: 'Jordan',
+      voiceId: 'sapi5:Microsoft Zira Desktop',
+      rate: 2,
+      volume: 80
+    });
+
+    const handlers = createVoiceHandlers(store, createMockVoiceService([DAVID_ONECORE_VOICE]));
+    const res = await handlers.listVoices();
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value).toHaveLength(1);
+      expect(res.value[0].id).toBe(DAVID_ONECORE_VOICE_ID);
+    }
+    expect(store.load().voiceSettings).toEqual({
+      preferredName: 'Jordan',
+      voiceId: DAVID_ONECORE_VOICE_ID,
+      rate: 2,
+      volume: 80
+    });
+  });
+
+  it('shows a clear unavailable message without fallback or silently overwriting saved voiceId when David OneCore is unavailable', async () => {
     const user = userEvent.setup();
     const { store } = createFixture();
+    store.setVoiceSettings({
+      preferredName: 'Jordan',
+      voiceId: 'sapi5:Microsoft Zira Desktop',
+      rate: 1,
+      volume: 90
+    });
     const ws = store.createWorkspace('Silent Check');
     if (!ws.ok) throw new Error(ws.error);
 
-    const noVoiceService = createMockVoiceService([]);
-    const { unmount } = render(
+    // Other voices exist on the PC, but NOT exact David OneCore -> must treat as unavailable!
+    const noDavidService = createMockVoiceService([
+      {
+        id: 'sapi5:Microsoft David',
+        name: 'Microsoft David',
+        displayName: 'Microsoft David',
+        language: 'en-US',
+        gender: 'Male',
+        provider: 'sapi5'
+      },
+      {
+        id: 'onecore:other-id',
+        name: 'Microsoft David',
+        displayName: 'Microsoft David',
+        language: 'en-US',
+        gender: 'Male',
+        provider: 'onecore'
+      }
+    ]);
+    render(
       <App
         accountsApi={createAccountHandlers(store)}
         workspacesApi={createWorkspaceHandlers(store, noopPickers)}
-        voiceApi={createVoiceHandlers(store, noVoiceService)}
+        voiceApi={createVoiceHandlers(store, noDavidService)}
       />
     );
 
-    // Global Voice Settings warns clearly when 0 voices exist
+    // Startup discovery MUST NOT overwrite the existing saved voiceId
     await user.click(screen.getByRole('button', { name: 'Voice Settings' }));
     const dialog = await screen.findByRole('dialog', { name: /Voice Settings/i });
     expect(
-      await within(dialog).findByText(/No local Windows voices found/i)
+      await within(dialog).findByText(/Microsoft David \(en-US, Male — OneCore\) is unavailable/i)
     ).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Test Voice' }));
     expect(
-      await within(dialog).findByText(/No local Windows voices were detected on this PC/i)
+      within(dialog).getByText(/Your existing saved voice selection is preserved/i)
     ).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
-    // Workspace Voice tab also warns clearly
-    await user.click(await screen.findByRole('tab', { name: /Voice/i }));
-    expect(
-      await screen.findByText(/No local Windows voices were detected on this PC/i)
-    ).toBeInTheDocument();
-    unmount();
-
-    // Preview error is displayed cleanly and does not crash
-    const failingService = createMockVoiceService(
-      [
-        {
-          id: 'sapi5:Broken',
-          name: 'Broken',
-          displayName: 'Broken',
-          language: 'en-US',
-          gender: 'Male',
-          provider: 'sapi5'
-        }
-      ],
-      async () => ({ ok: false, error: 'Audio endpoint unavailable' })
+    const select = within(dialog).getByLabelText('Local Windows voice') as HTMLSelectElement;
+    expect(select).toBeDisabled();
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
+    expect(within(select).getAllByRole('option')[0]).toHaveTextContent(
+      `${DAVID_ONECORE_DISPLAY_LABEL} (unavailable on this PC)`
     );
-    render(
+
+    // Clicking Test Voice shows unavailable message and never calls speak (zero fallback)
+    await user.click(within(dialog).getByRole('button', { name: 'Test Voice' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      DAVID_ONECORE_UNAVAILABLE_MESSAGE
+    );
+    expect(noDavidService.speak).not.toHaveBeenCalled();
+
+    // Saving preferred name while David is unavailable preserves the existing saved voiceId!
+    const nameInput = within(dialog).getByLabelText('Preferred spoken name');
+    fireEvent.change(nameInput, { target: { value: 'Morgan' } });
+    await user.click(within(dialog).getByRole('button', { name: 'Save Settings' }));
+    expect(store.load().voiceSettings).toEqual({
+      preferredName: 'Morgan',
+      voiceId: 'sapi5:Microsoft Zira Desktop',
+      rate: 1,
+      volume: 90
+    });
+
+    // Workspace Voice tab also shows unavailable message and does not call speak
+    await user.click(await screen.findByRole('tab', { name: /Voice/i }));
+    expect(await screen.findByText(DAVID_ONECORE_UNAVAILABLE_MESSAGE)).toBeInTheDocument();
+    const previewButtons = screen.getAllByRole('button', { name: 'Preview' });
+    await user.click(previewButtons[0]);
+    expect(noDavidService.speak).not.toHaveBeenCalled();
+  });
+
+  it('never shows "Played preview" when playback is unconfirmed, failed, or reports unexpected fallback', async () => {
+    const user = userEvent.setup();
+    const { store } = createFixture();
+
+    // 1. Preview error is displayed cleanly and does not crash
+    const failingService = createMockVoiceService([DAVID_ONECORE_VOICE], async () => ({
+      ok: false,
+      error: 'Audio endpoint unavailable'
+    }));
+    const first = render(
       <App
         accountsApi={createAccountHandlers(store)}
         workspacesApi={createWorkspaceHandlers(store, noopPickers)}
@@ -243,8 +346,53 @@ describe('Voice Announcements Subphase C — Global & Per-Workspace UI, Discover
       />
     );
     await user.click(screen.getByRole('button', { name: 'Voice Settings' }));
+    const dialog0 = await screen.findByRole('dialog', { name: /Voice Settings/i });
+    await user.click(within(dialog0).getByRole('button', { name: 'Test Voice' }));
+    expect(await within(dialog0).findByText(/Audio endpoint unavailable/i)).toBeInTheDocument();
+    first.unmount();
+
+    // 2. Synthesis returned ok=true WITHOUT playbackCompleted=true -> must show error, NOT "Played preview"
+    const unconfirmedService = createMockVoiceService([DAVID_ONECORE_VOICE], async () => ({
+      ok: true,
+      provider: 'onecore',
+      playbackCompleted: false,
+      error: 'Audio playback to the Windows output device was not confirmed.'
+    }));
+    const second = render(
+      <App
+        accountsApi={createAccountHandlers(store)}
+        workspacesApi={createWorkspaceHandlers(store, noopPickers)}
+        voiceApi={createVoiceHandlers(store, unconfirmedService)}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: 'Voice Settings' }));
+    const dialog1 = await screen.findByRole('dialog', { name: /Voice Settings/i });
+    await user.click(within(dialog1).getByRole('button', { name: 'Test Voice' }));
+    expect(await within(dialog1).findByText(/not confirmed/i)).toBeInTheDocument();
+    expect(within(dialog1).queryByText(/Played preview/i)).toBeNull();
+    second.unmount();
+
+    // 3. Unexpected fallback / non-OneCore provider -> must show unavailable error, NOT "Played preview"
+    const fallbackService = createMockVoiceService([DAVID_ONECORE_VOICE], async () => ({
+      ok: true,
+      provider: 'sapi5',
+      playbackCompleted: true,
+      fallbackUsed: true,
+      primaryError: 'onecore: device busy'
+    }));
+    render(
+      <App
+        accountsApi={createAccountHandlers(store)}
+        workspacesApi={createWorkspaceHandlers(store, noopPickers)}
+        voiceApi={createVoiceHandlers(store, fallbackService)}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: 'Voice Settings' }));
     const dialog2 = await screen.findByRole('dialog', { name: /Voice Settings/i });
     await user.click(within(dialog2).getByRole('button', { name: 'Test Voice' }));
-    expect(await within(dialog2).findByText(/Audio endpoint unavailable/i)).toBeInTheDocument();
+    expect(await within(dialog2).findByRole('alert')).toHaveTextContent(
+      DAVID_ONECORE_UNAVAILABLE_MESSAGE
+    );
+    expect(within(dialog2).queryByText(/Played preview/i)).toBeNull();
   });
 });

@@ -16,10 +16,15 @@ import {
   validateWorkspaceVoiceSettings
 } from '../shared/validation';
 import {
+  DAVID_ONECORE_DISPLAY_LABEL,
+  DAVID_ONECORE_PROVIDER,
+  DAVID_ONECORE_UNAVAILABLE_MESSAGE,
+  DAVID_ONECORE_VOICE_ID,
   DEFAULT_VOICE_FAILURE_LINE,
   DEFAULT_VOICE_OPENING_LINE,
   DEFAULT_VOICE_PAUSE_MS,
   DEFAULT_VOICE_READY_LINE,
+  isAllowedTaskDockVoice,
   isWorkspaceVoiceEnabled,
   mapRateToOneCoreSpeakingRate,
   resolveWorkspaceVoiceLines,
@@ -190,7 +195,7 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
     expect(mapRateToOneCoreSpeakingRate(0)).toBe(1);
   });
 
-  it('passes dynamic text safely via stdin JSON (no shell interpolation), supports OneCore->SAPI 5 fallback, cancellation, and silent error isolation', async () => {
+  it('passes dynamic text safely via stdin JSON, restricts strictly to exact David OneCore provider+ID, supports cancellation, and isolates errors', async () => {
     const capturedCalls: Array<{ script: string; payload: SpeechBridgeRequest }> = [];
     const cancelSpies: Array<ReturnType<typeof vi.fn>> = [];
 
@@ -207,22 +212,51 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
             result: Promise.resolve({
               exitCode: 0,
               stdout: JSON.stringify([
+                // Same display name, WRONG provider (SAPI 5) -> MUST be filtered out!
                 {
-                  id: 'onecore:test-1',
-                  name: 'Test OneCore Voice',
-                  displayName: 'Test OneCore Voice',
-                  language: 'en-US',
-                  gender: 'Female',
-                  provider: 'onecore',
-                  isDefault: true
-                },
-                {
-                  id: 'sapi5:Test SAPI Voice',
-                  name: 'Test SAPI Voice',
-                  displayName: 'Test SAPI Voice',
+                  id: 'sapi5:Microsoft David',
+                  name: 'Microsoft David',
+                  displayName: 'Microsoft David',
                   language: 'en-US',
                   gender: 'Male',
                   provider: 'sapi5'
+                },
+                // Same display name & provider, WRONG voice ID -> MUST be filtered out!
+                {
+                  id: 'onecore:wrong-david-token',
+                  name: 'Microsoft David',
+                  displayName: 'Microsoft David',
+                  language: 'en-US',
+                  gender: 'Male',
+                  provider: 'onecore'
+                },
+                // Exact provider + wrong ID labeled as sapi5 -> MUST be filtered out!
+                {
+                  id: DAVID_ONECORE_VOICE_ID,
+                  name: 'Microsoft David',
+                  displayName: 'Microsoft David',
+                  language: 'en-US',
+                  gender: 'Male',
+                  provider: 'sapi5'
+                },
+                // Exact provider + exact ID -> ONLY allowed voice!
+                {
+                  id: DAVID_ONECORE_VOICE_ID,
+                  name: 'Microsoft David',
+                  displayName: 'Microsoft David',
+                  language: 'en-US',
+                  gender: 'Male',
+                  provider: 'onecore',
+                  isDefault: true
+                },
+                // Another OneCore voice -> MUST be filtered out!
+                {
+                  id: 'onecore:HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V110_enUS_ZiraM',
+                  name: 'Microsoft Zira',
+                  displayName: 'Microsoft Zira',
+                  language: 'en-US',
+                  gender: 'Female',
+                  provider: 'onecore'
                 }
               ]),
               stderr: ''
@@ -230,12 +264,12 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
           };
         }
 
-        // First speak call reports SAPI 5 fallback succeeded
+        // Mock bridge confirms playback completed cleanly
         return {
           cancel,
           result: Promise.resolve({
             exitCode: 0,
-            stdout: JSON.stringify({ ok: true, provider: 'sapi5' }),
+            stdout: JSON.stringify({ ok: true, provider: 'onecore', playbackCompleted: true }),
             stderr: ''
           })
         };
@@ -243,22 +277,110 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
     });
 
     const voices = await service.listVoices();
-    expect(voices).toHaveLength(2);
-    expect(voices[0].provider).toBe('onecore');
-    expect(voices[1].provider).toBe('sapi5');
+    expect(voices).toHaveLength(1);
+    expect(voices[0].id).toBe(DAVID_ONECORE_VOICE_ID);
+    expect(voices[0].provider).toBe(DAVID_ONECORE_PROVIDER);
+    expect(isAllowedTaskDockVoice(voices[0])).toBe(true);
+    expect(isAllowedTaskDockVoice({ id: DAVID_ONECORE_VOICE_ID, provider: 'sapi5' })).toBe(false);
+    expect(isAllowedTaskDockVoice({ id: 'onecore:Microsoft David', provider: 'onecore' })).toBe(
+      false
+    );
+
+    // Regression checks for exact OneCore reflection quoting, strict ID match, and zero SAPI 5 fallback
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain("-eq 'IAsyncOperation`1'");
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('-eq "IAsyncOperation`1"');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain('$_.Id -eq $rawId');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('$_.DisplayName -eq $rawId');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('Get-Sapi5Voices');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('Speak-Sapi5');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain('$ProgressPreference = "SilentlyContinue"');
 
     // Special characters (quotes, $, backticks, semicolons, newlines) stay strictly in stdin JSON
     const trickyText = 'Hey "Alex" `$(whoami)`; Remove-Item C:\\nope\nLine 2';
     const speakRes = await service.speak(trickyText, {
-      voiceId: 'onecore:test-1',
+      voiceId: 'sapi5:Microsoft Zira Desktop',
       rate: 2,
       volume: 75
     });
-    expect(speakRes).toEqual({ ok: true, provider: 'sapi5' });
+    expect(speakRes).toEqual({ ok: true, provider: 'onecore', playbackCompleted: true });
     expect(capturedCalls[1].script).toBe(LOCAL_SPEECH_BRIDGE_SCRIPT);
     expect(capturedCalls[1].script).not.toContain('Remove-Item');
     expect(capturedCalls[1].payload.text).toBe(trickyText);
-    expect(capturedCalls[1].payload.providerOrder).toEqual(['onecore', 'sapi5']);
+    // Always targets exact David OneCore provider + ID (never SAPI 5 or another voice)
+    expect(capturedCalls[1].payload.voiceId).toBe(DAVID_ONECORE_VOICE_ID);
+    expect(capturedCalls[1].payload.providerOrder).toEqual(['onecore']);
+
+    // Omitting voiceId still strictly targets exact David OneCore with no SAPI 5 fallback
+    await service.speak('Auto voice check');
+    expect(capturedCalls[2].payload.voiceId).toBe(DAVID_ONECORE_VOICE_ID);
+    expect(capturedCalls[2].payload.providerOrder).toEqual(['onecore']);
+
+    // Missing David OneCore returns clear unavailable message without fallback
+    const missingDavidService = createLocalVoiceService({
+      runBridge: () => ({
+        cancel: vi.fn(),
+        result: Promise.resolve({
+          exitCode: 1,
+          stdout: JSON.stringify({
+            ok: false,
+            playbackCompleted: false,
+            error: 'onecore: Requested OneCore voice was not found.'
+          }),
+          stderr: ''
+        })
+      })
+    });
+    const missingRes = await missingDavidService.speak('Hello');
+    expect(missingRes).toEqual({
+      ok: false,
+      playbackCompleted: false,
+      error: DAVID_ONECORE_UNAVAILABLE_MESSAGE
+    });
+    expect(missingRes.error).toContain(DAVID_ONECORE_DISPLAY_LABEL);
+
+    // Unexpected non-OneCore provider response MUST be rejected
+    const wrongProviderService = createLocalVoiceService({
+      runBridge: () => ({
+        cancel: vi.fn(),
+        result: Promise.resolve({
+          exitCode: 0,
+          stdout: JSON.stringify({ ok: true, provider: 'sapi5', playbackCompleted: true }),
+          stderr: ''
+        })
+      })
+    });
+    const wrongProviderRes = await wrongProviderService.speak('Hello');
+    expect(wrongProviderRes).toEqual({
+      ok: false,
+      playbackCompleted: false,
+      error: DAVID_ONECORE_UNAVAILABLE_MESSAGE
+    });
+
+    // Synthesis/exit-0 without playbackCompleted=true MUST NOT claim audio played!
+    const unconfirmedService = createLocalVoiceService({
+      runBridge: () => ({
+        cancel: vi.fn(),
+        result: Promise.resolve({
+          exitCode: 0,
+          stdout: JSON.stringify({ ok: true, provider: 'onecore' }),
+          stderr: ''
+        })
+      })
+    });
+    const unconfirmedRes = await unconfirmedService.speak('Hello');
+    expect(unconfirmedRes.ok).toBe(false);
+    expect(unconfirmedRes.playbackCompleted).toBe(false);
+    expect(unconfirmedRes.error).toMatch(/playback.*not confirmed/i);
+
+    const silentExitService = createLocalVoiceService({
+      runBridge: () => ({
+        cancel: vi.fn(),
+        result: Promise.resolve({ exitCode: 0, stdout: '', stderr: '' })
+      })
+    });
+    const silentExitRes = await silentExitService.speak('Hello');
+    expect(silentExitRes.ok).toBe(false);
+    expect(silentExitRes.playbackCompleted).toBe(false);
 
     // Active speech cancellation terminates only the active handle and marks cancelled cleanly
     let resolvePending!: (val: { exitCode: number; stdout: string; stderr: string }) => void;
@@ -293,17 +415,19 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
     expect(await failingService.speak('   ')).toEqual({ ok: true });
   });
 
-  it('dynamically discovers locally installed Windows voices via the hidden PowerShell bridge without playing audio', async () => {
+  it('discovers only exact Microsoft David (en-US, Male — OneCore) via the hidden PowerShell bridge without playing audio', async () => {
     if (process.platform !== 'win32') {
       return;
     }
     const service = createLocalVoiceService({ listTimeoutMs: 10_000 });
     const voices = await service.listVoices();
-    expect(voices.length).toBeGreaterThan(0);
-    expect(voices.some((v) => v.provider === 'onecore' || v.provider === 'sapi5')).toBe(true);
+    expect(voices.length).toBeLessThanOrEqual(1);
     for (const v of voices) {
-      expect(v.id.startsWith('onecore:') || v.id.startsWith('sapi5:')).toBe(true);
-      expect(v.name.length).toBeGreaterThan(0);
+      expect(v.id).toBe(DAVID_ONECORE_VOICE_ID);
+      expect(v.provider).toBe('onecore');
+      expect(v.name).toBe('Microsoft David');
+      expect(v.language).toBe('en-US');
+      expect(v.gender).toBe('Male');
     }
   }, 15_000);
 });

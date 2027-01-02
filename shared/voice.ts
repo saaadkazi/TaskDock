@@ -17,8 +17,15 @@ export const MAX_VOICE_LINE_LENGTH = 400;
 
 export type VoiceProvider = 'onecore' | 'sapi5';
 
+export const DAVID_ONECORE_PROVIDER: VoiceProvider = 'onecore';
+export const DAVID_ONECORE_VOICE_ID =
+  'onecore:HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V110_enUS_DavidM';
+export const DAVID_ONECORE_DISPLAY_LABEL = 'Microsoft David (en-US, Male — OneCore)';
+export const DAVID_ONECORE_UNAVAILABLE_MESSAGE =
+  'Microsoft David (en-US, Male — OneCore) is not available on this PC. TaskDock will not fall back to another voice. Workspace launches will continue normally without speech.';
+
 export interface LocalVoiceInfo {
-  /** Provider-qualified ID, e.g. "onecore:<token-id>" or "sapi5:<name>". */
+  /** Provider-qualified ID, e.g. "onecore:<token-id>". */
   id: string;
   /** Raw voice name reported by Windows. */
   name: string;
@@ -34,6 +41,18 @@ export interface LocalVoiceInfo {
   isDefault?: boolean;
 }
 
+/**
+ * Identifies the single supported TaskDock voice strictly by provider + exact voice ID.
+ * Never matches by display name alone.
+ */
+export function isAllowedTaskDockVoice(voice: Pick<LocalVoiceInfo, 'id' | 'provider'>): boolean {
+  return voice.provider === DAVID_ONECORE_PROVIDER && voice.id === DAVID_ONECORE_VOICE_ID;
+}
+
+export function isDavidOneCoreVoiceId(voiceId?: string | null): boolean {
+  return (voiceId ?? '').trim() === DAVID_ONECORE_VOICE_ID;
+}
+
 export interface VoiceSynthesisOptions {
   voiceId?: string;
   rate?: number;
@@ -43,6 +62,12 @@ export interface VoiceSynthesisOptions {
 export interface VoiceSpeakResult {
   ok: boolean;
   provider?: VoiceProvider;
+  /** True only when the local speech bridge confirmed audio playback finished on the output device. */
+  playbackCompleted?: boolean;
+  /** True when automatic provider selection fell back from OneCore to SAPI 5. */
+  fallbackUsed?: boolean;
+  /** Error from the primary provider when a fallback succeeded. */
+  primaryError?: string;
   cancelled?: boolean;
   error?: string;
 }

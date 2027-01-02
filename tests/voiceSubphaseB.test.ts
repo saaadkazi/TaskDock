@@ -9,7 +9,7 @@ import { launchWorkspace } from '../electron/launchers/workspaceOrchestrator';
 import { CONFIG_FILE_NAME } from '../electron/storage/configPath';
 import { ConfigStore } from '../electron/storage/configStore';
 import { createLaunchVoiceCoordinator } from '../electron/voice/launchVoiceCoordinator';
-import { DEFAULT_VOICE_PAUSE_MS } from '../shared/voice';
+import { DAVID_ONECORE_VOICE_ID, DEFAULT_VOICE_PAUSE_MS } from '../shared/voice';
 
 const tempDirs: string[] = [];
 
@@ -280,7 +280,7 @@ describe('Voice Announcements Subphase B — Launch Timing, Decoupling, Snapshot
     expect(speak).toHaveBeenCalledTimes(2);
     expect(speak).toHaveBeenLastCalledWith(
       'Your Studio Launch workspace is open. Your tools have launched—you can get to work.',
-      { voiceId: 'onecore:test', rate: 0, volume: 100 }
+      { voiceId: DAVID_ONECORE_VOICE_ID, rate: 0, volume: 100 }
     );
     expect(spawned.length).toBeGreaterThanOrEqual(4);
   });

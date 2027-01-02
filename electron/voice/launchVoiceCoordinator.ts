@@ -1,5 +1,6 @@
 import type { UserVoiceSettings, Workspace } from '../../shared/types';
 import {
+  DAVID_ONECORE_VOICE_ID,
   DEFAULT_VOICE_PAUSE_MS,
   isWorkspaceVoiceEnabled,
   resolveWorkspaceVoiceLines,
@@ -136,7 +137,7 @@ export function createLaunchVoiceCoordinator(
       workspace.voice
     );
     const snapshotOptions: VoiceSynthesisOptions = {
-      ...(userVoiceSettings?.voiceId ? { voiceId: userVoiceSettings.voiceId } : {}),
+      voiceId: DAVID_ONECORE_VOICE_ID,
       ...(userVoiceSettings?.rate !== undefined ? { rate: userVoiceSettings.rate } : {}),
       ...(userVoiceSettings?.volume !== undefined ? { volume: userVoiceSettings.volume } : {})
     };

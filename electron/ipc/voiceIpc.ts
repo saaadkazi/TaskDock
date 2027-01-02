@@ -4,7 +4,13 @@ import type {
   ValidationResult,
   WorkspaceVoiceSettings
 } from '../../shared/types';
-import type { LocalVoiceInfo, VoiceSpeakResult, VoiceSynthesisOptions } from '../../shared/voice';
+import {
+  DAVID_ONECORE_VOICE_ID,
+  isAllowedTaskDockVoice,
+  type LocalVoiceInfo,
+  type VoiceSpeakResult,
+  type VoiceSynthesisOptions
+} from '../../shared/voice';
 import { VOICE_IPC_CHANNELS, type VoiceApi } from '../../shared/voiceApi';
 import type { ConfigStore } from '../storage/configStore';
 import { createLocalVoiceService, type LocalVoiceService } from '../voice/localVoiceService';
@@ -41,7 +47,21 @@ export function createVoiceHandlers(
 
     listVoices: async (): Promise<ValidationResult<LocalVoiceInfo[]>> => {
       try {
-        const voices = await voiceService.listVoices();
+        const discovered = await voiceService.listVoices();
+        const voices = discovered.filter(isAllowedTaskDockVoice);
+
+        // Migrate any existing saved voice selection to Microsoft David (OneCore) ONLY
+        // when David OneCore is verified available. Never overwrite when unavailable.
+        if (voices.length > 0) {
+          const currentSettings = store.load().voiceSettings;
+          if (currentSettings && currentSettings.voiceId !== DAVID_ONECORE_VOICE_ID) {
+            store.setVoiceSettings({
+              ...currentSettings,
+              voiceId: DAVID_ONECORE_VOICE_ID
+            });
+          }
+        }
+
         return { ok: true, value: voices };
       } catch (err) {
         return { ok: false, error: formatError(err) };

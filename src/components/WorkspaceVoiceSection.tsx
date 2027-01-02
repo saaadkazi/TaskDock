@@ -1,9 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { UserVoiceSettings, WorkspaceVoiceSettings } from '../../shared/types';
 import {
+  DAVID_ONECORE_PROVIDER,
+  DAVID_ONECORE_UNAVAILABLE_MESSAGE,
+  DAVID_ONECORE_VOICE_ID,
   DEFAULT_VOICE_FAILURE_LINE,
   DEFAULT_VOICE_OPENING_LINE,
   DEFAULT_VOICE_READY_LINE,
+  isAllowedTaskDockVoice,
   substituteVoiceTokens,
   type LocalVoiceInfo
 } from '../../shared/voice';
@@ -77,6 +81,8 @@ export function WorkspaceVoiceSection({
     return substituteVoiceTokens(raw, tokenValues);
   };
 
+  const davidUnavailable = voicesLoaded && !availableVoices.some(isAllowedTaskDockVoice);
+
   const handlePreview = async (key: LineKey) => {
     setError(null);
     setStatusMessage(null);
@@ -84,22 +90,34 @@ export function WorkspaceVoiceSection({
       setError('Local voice playback is unavailable in this environment.');
       return;
     }
-    if (voicesLoaded && availableVoices.length === 0) {
-      setError(
-        'No local Windows voices were detected on this PC. Workspace launches still work normally without speech.'
-      );
+    if (davidUnavailable) {
+      setError(DAVID_ONECORE_UNAVAILABLE_MESSAGE);
       return;
     }
 
     setPreviewingLine(key);
     try {
       const res = await voiceApi.preview(resolvedPreviewText(key), {
-        ...(userVoiceSettings?.voiceId ? { voiceId: userVoiceSettings.voiceId } : {}),
+        voiceId: DAVID_ONECORE_VOICE_ID,
         ...(userVoiceSettings?.rate !== undefined ? { rate: userVoiceSettings.rate } : {}),
         ...(userVoiceSettings?.volume !== undefined ? { volume: userVoiceSettings.volume } : {})
       });
       if (!res.ok) {
         setError(res.error);
+        return;
+      }
+      if (
+        !res.value.cancelled &&
+        (res.value.playbackCompleted !== true ||
+          res.value.fallbackUsed ||
+          (res.value.provider && res.value.provider !== DAVID_ONECORE_PROVIDER))
+      ) {
+        setError(
+          res.value.error ||
+            (res.value.fallbackUsed
+              ? DAVID_ONECORE_UNAVAILABLE_MESSAGE
+              : 'Audio playback could not be confirmed on your Windows output device.')
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to preview announcement.');
@@ -151,11 +169,12 @@ export function WorkspaceVoiceSection({
     setStatusMessage('Reset announcement fields to defaults. Save to apply.');
   };
 
-  const hasNoVoices = voicesLoaded && availableVoices.length === 0;
   const missingPreferredName = !userVoiceSettings?.preferredName?.trim();
 
   const lines: Array<{
     key: LineKey;
+    stepLabel: string;
+    toneClass: string;
     label: string;
     value: string;
     setValue: (v: string) => void;
@@ -164,6 +183,8 @@ export function WorkspaceVoiceSection({
   }> = [
     {
       key: 'openingLine',
+      stepLabel: 'Opening',
+      toneClass: 'voice-line-card-opening',
       label: 'Opening sentence',
       value: openingLine,
       setValue: setOpeningLine,
@@ -172,6 +193,8 @@ export function WorkspaceVoiceSection({
     },
     {
       key: 'readyLine',
+      stepLabel: 'Ready',
+      toneClass: 'voice-line-card-ready',
       label: 'Ready sentence',
       value: readyLine,
       setValue: setReadyLine,
@@ -180,6 +203,8 @@ export function WorkspaceVoiceSection({
     },
     {
       key: 'failureLine',
+      stepLabel: 'Fallback',
+      toneClass: 'voice-line-card-failure',
       label: 'Non-terminal failure sentence',
       value: failureLine,
       setValue: setFailureLine,
@@ -189,8 +214,8 @@ export function WorkspaceVoiceSection({
   ];
 
   return (
-    <div className="panel-card">
-      <div className="section-toolbar">
+    <div className="panel-card voice-section-panel">
+      <div className="section-toolbar voice-section-header">
         <div>
           <h3 className="list-section-title">Voice Announcements (Local)</h3>
           <p className="section-subtitle">
@@ -207,12 +232,9 @@ export function WorkspaceVoiceSection({
         )}
       </div>
 
-      {hasNoVoices && (
+      {davidUnavailable && (
         <div className="notice-banner notice-banner-compact voice-section-banner" role="status">
-          <p className="notice-banner-text">
-            No local Windows voices were detected on this PC. Workspace launches still work normally
-            without voice announcements.
-          </p>
+          <p className="notice-banner-text">{DAVID_ONECORE_UNAVAILABLE_MESSAGE}</p>
         </div>
       )}
 
@@ -242,16 +264,34 @@ export function WorkspaceVoiceSection({
         </div>
       )}
 
-      <form className="form-card" onSubmit={handleSave} noValidate>
-        <label className="voice-toggle-row">
+      <form className="voice-section-form" onSubmit={handleSave} noValidate>
+        <label
+          className={
+            enabled
+              ? 'voice-toggle-row voice-master-toggle voice-master-toggle-on'
+              : 'voice-toggle-row voice-master-toggle'
+          }
+        >
           <input
             type="checkbox"
-            className="resource-select-checkbox"
+            className="resource-select-checkbox voice-toggle-checkbox"
             checked={enabled}
             onChange={(e) => setEnabled(e.target.checked)}
           />
-          <span>
-            <strong>Enable voice announcements for this workspace</strong>
+          <span className="voice-toggle-body">
+            <span className="voice-toggle-title-row">
+              <strong>Enable voice announcements for this workspace</strong>
+              <span
+                className={
+                  enabled
+                    ? 'voice-state-pill voice-state-pill-on'
+                    : 'voice-state-pill voice-state-pill-off'
+                }
+                aria-hidden="true"
+              >
+                {enabled ? 'On' : 'Off'}
+              </span>
+            </span>
             <span className="voice-toggle-desc">
               Turn off to keep &ldquo;{workspaceName}&rdquo; silent while leaving other workspaces
               unchanged.
@@ -259,18 +299,26 @@ export function WorkspaceVoiceSection({
           </span>
         </label>
 
-        <div className="voice-token-hint">
+        <div className="voice-token-hint voice-token-bar">
           Available tokens: <code>{'{name}'}</code> and <code>{'{workspaceName}'}</code>. Leave a
           field blank to use its exact default sentence.
         </div>
 
         <div className="voice-lines-stack">
           {lines.map((item) => (
-            <div key={item.key} className="voice-line-card">
-              <div className="voice-label-row">
-                <label htmlFor={`ws-voice-${item.key}`} className="form-label">
-                  {item.label}
-                </label>
+            <article key={item.key} className={`voice-line-card ${item.toneClass}`}>
+              <div className="voice-line-card-header">
+                <div className="voice-line-heading">
+                  <span className="voice-step-pill" aria-hidden="true">
+                    {item.stepLabel}
+                  </span>
+                  <label
+                    htmlFor={`ws-voice-${item.key}`}
+                    className="form-label voice-line-label"
+                  >
+                    {item.label}
+                  </label>
+                </div>
                 <div className="voice-line-actions">
                   {item.value.trim().length > 0 && (
                     <button
@@ -292,7 +340,7 @@ export function WorkspaceVoiceSection({
                   ) : (
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
+                      className="btn btn-secondary btn-sm voice-line-preview-btn"
                       onClick={() => void handlePreview(item.key)}
                       disabled={!voiceApi}
                     >
@@ -313,16 +361,16 @@ export function WorkspaceVoiceSection({
                 autoComplete="off"
               />
 
-              <span className="form-hint">{item.hint}</span>
+              <span className="form-hint voice-line-helper">{item.hint}</span>
               <div className="voice-resolved-preview">
                 <span className="voice-resolved-label">Will speak:</span>{' '}
-                <span>{resolvedPreviewText(item.key)}</span>
+                <span className="voice-resolved-text">{resolvedPreviewText(item.key)}</span>
               </div>
-            </div>
+            </article>
           ))}
         </div>
 
-        <div className="form-actions">
+        <div className="voice-section-footer">
           <button
             type="button"
             className="btn btn-ghost"
