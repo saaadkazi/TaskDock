@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountsApi } from '../shared/accountsApi';
 import type { CompanionApi, CompanionExtensionStatus } from '../shared/companionApi';
 import type { LaunchApi, ShortcutLaunchEvent } from '../shared/launchApi';
@@ -166,7 +166,13 @@ export function App({
     }
   }, [resolvedCompanionApi]);
 
+  const lastHandledShortcutEventIdRef = useRef<string | null>(null);
+
   const handleShortcutLaunchEvent = useCallback((event: ShortcutLaunchEvent) => {
+    if (lastHandledShortcutEventIdRef.current === event.eventId) {
+      return;
+    }
+    lastHandledShortcutEventIdRef.current = event.eventId;
     setActiveView('workspaces');
     setSelectedWorkspaceId(event.workspaceId);
     setIncomingShortcutEvent(event);

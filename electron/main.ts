@@ -192,6 +192,10 @@ if (!hasSingleInstanceLock) {
     registerVoiceIpcHandlers(configStore, localVoiceService);
     app.on('before-quit', () => {
       voiceCoordinator.cancelActive();
+      localVoiceService.dispose();
+    });
+    process.once('exit', () => {
+      localVoiceService.dispose();
     });
     ipcMain.handle(LAUNCH_IPC_CHANNELS.consumePendingShortcutLaunch, () => {
       const next = pendingShortcutEvent;
@@ -201,9 +205,12 @@ if (!hasSingleInstanceLock) {
     mainWindow = createMainWindow();
 
     if (initialShortcutWorkspaceId) {
-      mainWindow.webContents.once('did-finish-load', () => {
-        void triggerWorkspaceShortcutLaunch(initialShortcutWorkspaceId);
-      });
+      // Launch immediately after Electron is ready without waiting for renderer did-finish-load;
+      // pendingShortcutEvent preserves Launch Results until the UI finishes mounting.
+      void triggerWorkspaceShortcutLaunch(initialShortcutWorkspaceId);
+    } else if (process.env.TASKDOCK_SMOKE_TEST !== '1') {
+      // Pre-warm the single local OneCore speech worker off the UI thread so the first click is fast.
+      void localVoiceService.warmup();
     }
 
     app.on('activate', () => {

@@ -60,9 +60,11 @@ function createMockVoiceService(
     playbackCompleted: true
   });
   return {
+    warmup: vi.fn(async () => undefined),
     listVoices: vi.fn(async () => voices),
     speak: vi.fn(speakImpl ?? defaultSpeak),
     cancel: vi.fn(),
+    dispose: vi.fn(),
     isSpeaking: vi.fn(() => false)
   };
 }

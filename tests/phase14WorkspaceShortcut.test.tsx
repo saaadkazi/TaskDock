@@ -277,4 +277,72 @@ describe('Phase 14 — Workspace-Specific Desktop Shortcut', () => {
       await screen.findByText(/Selected workspace was not found in local configuration/i)
     ).toBeInTheDocument();
   });
+
+  it('starts cold-start Desktop shortcuts immediately without waiting for did-finish-load, cleans up the speech worker on quit, and deduplicates duplicate shortcut event delivery', async () => {
+    const mainSource = fs.readFileSync(
+      path.resolve(__dirname, '../electron/main.ts'),
+      'utf-8'
+    );
+    const consumeIdx = mainSource.indexOf('ipcMain.handle(LAUNCH_IPC_CHANNELS.consumePendingShortcutLaunch');
+    const createWinIdx = mainSource.indexOf('mainWindow = createMainWindow();');
+    const coldTriggerIdx = mainSource.indexOf('void triggerWorkspaceShortcutLaunch(initialShortcutWorkspaceId);');
+    expect(consumeIdx).toBeGreaterThan(-1);
+    expect(createWinIdx).toBeGreaterThan(consumeIdx);
+    expect(coldTriggerIdx).toBeGreaterThan(createWinIdx);
+    const coldBlock = mainSource.slice(createWinIdx, coldTriggerIdx + 80);
+    expect(coldBlock).not.toMatch(/\.once\(\s*['"]did-finish-load['"]/);
+    expect(mainSource).toContain('localVoiceService.dispose();');
+    expect(mainSource).toContain('localVoiceService.warmup()');
+
+    // Verify duplicate eventId delivery (both consumePendingShortcutLaunch and shortcutLaunchEvent) stays safe
+    const fixture = createShortcutFixture();
+    const ws = fixture.store.createWorkspace('Dedup Target');
+    if (!ws.ok) throw new Error(ws.error);
+    fixture.store.addResource(ws.value.id, { type: 'plain_folder', path: fixture.sampleFolder });
+    const mockRunner: ProcessRunner = {
+      spawnDetached: vi.fn(async () => undefined),
+      openWithShell: vi.fn(async () => undefined)
+    };
+    const baseLaunch = createLaunchHandlers(fixture.store, {
+      localDeps: { runner: mockRunner }
+    });
+    const coldResult = await baseLaunch.launchWorkspace({
+      workspaceId: ws.value.id,
+      mode: 'all'
+    });
+    const dupEvent: ShortcutLaunchEvent = {
+      eventId: 'evt-dup-1',
+      workspaceId: ws.value.id,
+      result: coldResult
+    };
+    let pushEvent: ((event: ShortcutLaunchEvent) => void) | null = null;
+    const launchApi: LaunchApi = {
+      launchWorkspace: baseLaunch.launchWorkspace,
+      consumePendingShortcutLaunch: vi.fn(async () => dupEvent),
+      onShortcutLaunchEvent: vi.fn((listener) => {
+        pushEvent = listener;
+        return () => {
+          pushEvent = null;
+        };
+      })
+    };
+
+    render(
+      <App
+        accountsApi={createAccountHandlers(fixture.store)}
+        workspacesApi={createWorkspaceHandlers(
+          fixture.store,
+          fixture.noopPickers,
+          fixture.shortcutDeps
+        )}
+        launchApi={launchApi}
+      />
+    );
+    const panel = await screen.findByRole('status', { name: 'Launch Results' });
+    expect(within(panel).getByText(/Launch Results — Dedup Target/)).toBeInTheDocument();
+    act(() => {
+      pushEvent?.(dupEvent);
+    });
+    expect(screen.getAllByRole('status', { name: 'Launch Results' })).toHaveLength(1);
+  });
 });

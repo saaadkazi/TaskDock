@@ -7,7 +7,8 @@ import { ConfigStore } from '../electron/storage/configStore';
 import {
   createLocalVoiceService,
   LOCAL_SPEECH_BRIDGE_SCRIPT,
-  type SpeechBridgeRequest
+  type SpeechWorkerHandle,
+  type SpeechWorkerRequest
 } from '../electron/voice/localVoiceService';
 import { CONFIG_SCHEMA_VERSION } from '../shared/types';
 import {
@@ -195,86 +196,157 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
     expect(mapRateToOneCoreSpeakingRate(0)).toBe(1);
   });
 
-  it('passes dynamic text safely via stdin JSON, restricts strictly to exact David OneCore provider+ID, supports cancellation, and isolates errors', async () => {
-    const capturedCalls: Array<{ script: string; payload: SpeechBridgeRequest }> = [];
-    const cancelSpies: Array<ReturnType<typeof vi.fn>> = [];
+  it('reuses a single warm local worker, preserves exact David OneCore + NDJSON safety, handles cancel/crash/timeout/dispose cleanly, and enforces truthful playbackCompleted', async () => {
+    interface MockWorker {
+      handle: SpeechWorkerHandle;
+      sent: SpeechWorkerRequest[];
+      kill: ReturnType<typeof vi.fn>;
+      closeInput: ReturnType<typeof vi.fn>;
+      emitLine: (obj: Record<string, unknown>) => void;
+      emitExit: (code: number | null, err?: Error) => void;
+    }
+
+    const workers: MockWorker[] = [];
+    let autoRespondSpeak = true;
+    let hangNextSpeak = false;
+    let customSpeakResponse: Record<string, unknown> | null = null;
+    let activeWorkersList: Array<Record<string, unknown>> = [
+      // Same display name, WRONG provider (SAPI 5) -> MUST be filtered out!
+      {
+        id: 'sapi5:Microsoft David',
+        name: 'Microsoft David',
+        displayName: 'Microsoft David',
+        language: 'en-US',
+        gender: 'Male',
+        provider: 'sapi5'
+      },
+      // Same display name & provider, WRONG voice ID -> MUST be filtered out!
+      {
+        id: 'onecore:wrong-david-token',
+        name: 'Microsoft David',
+        displayName: 'Microsoft David',
+        language: 'en-US',
+        gender: 'Male',
+        provider: 'onecore'
+      },
+      // Exact provider + wrong provider label -> MUST be filtered out!
+      {
+        id: DAVID_ONECORE_VOICE_ID,
+        name: 'Microsoft David',
+        displayName: 'Microsoft David',
+        language: 'en-US',
+        gender: 'Male',
+        provider: 'sapi5'
+      },
+      // Exact provider + exact ID -> ONLY allowed voice!
+      {
+        id: DAVID_ONECORE_VOICE_ID,
+        name: 'Microsoft David',
+        displayName: 'Microsoft David',
+        language: 'en-US',
+        gender: 'Male',
+        provider: 'onecore',
+        isDefault: true
+      },
+      // Another OneCore voice -> MUST be filtered out!
+      {
+        id: 'onecore:HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V110_enUS_ZiraM',
+        name: 'Microsoft Zira',
+        displayName: 'Microsoft Zira',
+        language: 'en-US',
+        gender: 'Female',
+        provider: 'onecore'
+      }
+    ];
 
     const service = createLocalVoiceService({
-      runBridge: (script, payloadJson) => {
-        const payload = JSON.parse(payloadJson) as SpeechBridgeRequest;
-        capturedCalls.push({ script, payload });
-        const cancel = vi.fn();
-        cancelSpies.push(cancel);
+      speakTimeoutMs: 120,
+      readyTimeoutMs: 500,
+      runWorker: (script) => {
+        expect(script).toBe(LOCAL_SPEECH_BRIDGE_SCRIPT);
+        let lineCb: ((line: string) => void) | null = null;
+        let exitCb: ((code: number | null, err?: Error) => void) | null = null;
+        const sent: SpeechWorkerRequest[] = [];
+        const kill = vi.fn(() => {
+          exitCb?.(-1);
+        });
+        const closeInput = vi.fn();
 
-        if (payload.mode === 'list') {
-          return {
-            cancel,
-            result: Promise.resolve({
-              exitCode: 0,
-              stdout: JSON.stringify([
-                // Same display name, WRONG provider (SAPI 5) -> MUST be filtered out!
-                {
-                  id: 'sapi5:Microsoft David',
-                  name: 'Microsoft David',
-                  displayName: 'Microsoft David',
-                  language: 'en-US',
-                  gender: 'Male',
-                  provider: 'sapi5'
-                },
-                // Same display name & provider, WRONG voice ID -> MUST be filtered out!
-                {
-                  id: 'onecore:wrong-david-token',
-                  name: 'Microsoft David',
-                  displayName: 'Microsoft David',
-                  language: 'en-US',
-                  gender: 'Male',
-                  provider: 'onecore'
-                },
-                // Exact provider + wrong ID labeled as sapi5 -> MUST be filtered out!
-                {
-                  id: DAVID_ONECORE_VOICE_ID,
-                  name: 'Microsoft David',
-                  displayName: 'Microsoft David',
-                  language: 'en-US',
-                  gender: 'Male',
-                  provider: 'sapi5'
-                },
-                // Exact provider + exact ID -> ONLY allowed voice!
-                {
-                  id: DAVID_ONECORE_VOICE_ID,
-                  name: 'Microsoft David',
-                  displayName: 'Microsoft David',
-                  language: 'en-US',
-                  gender: 'Male',
-                  provider: 'onecore',
-                  isDefault: true
-                },
-                // Another OneCore voice -> MUST be filtered out!
-                {
-                  id: 'onecore:HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V110_enUS_ZiraM',
-                  name: 'Microsoft Zira',
-                  displayName: 'Microsoft Zira',
-                  language: 'en-US',
-                  gender: 'Female',
-                  provider: 'onecore'
-                }
-              ]),
-              stderr: ''
-            })
-          };
-        }
-
-        // Mock bridge confirms playback completed cleanly
-        return {
-          cancel,
-          result: Promise.resolve({
-            exitCode: 0,
-            stdout: JSON.stringify({ ok: true, provider: 'onecore', playbackCompleted: true }),
-            stderr: ''
-          })
+        const emitLine = (obj: Record<string, unknown>) => {
+          lineCb?.(JSON.stringify(obj));
         };
+        const emitExit = (code: number | null, err?: Error) => {
+          exitCb?.(code, err);
+        };
+
+        const handle: SpeechWorkerHandle = {
+          sendLine: (line: string) => {
+            const req = JSON.parse(line) as SpeechWorkerRequest;
+            sent.push(req);
+            if (req.mode === 'list') {
+              queueMicrotask(() =>
+                emitLine({ id: req.id, ok: true, voices: activeWorkersList })
+              );
+              return;
+            }
+            if (req.mode === 'shutdown') {
+              queueMicrotask(() => emitLine({ id: req.id, ok: true }));
+              return;
+            }
+            if (req.mode === 'speak') {
+              if (hangNextSpeak) {
+                return;
+              }
+              if (autoRespondSpeak) {
+                const payload = customSpeakResponse ?? {
+                  ok: true,
+                  provider: 'onecore',
+                  playbackCompleted: true
+                };
+                queueMicrotask(() => emitLine({ id: req.id, ...payload }));
+              }
+            }
+          },
+          closeInput,
+          kill,
+          onLine: (cb) => {
+            lineCb = cb;
+          },
+          onStderr: () => undefined,
+          onExit: (cb) => {
+            exitCb = cb;
+          }
+        };
+
+        const mockWorker: MockWorker = { handle, sent, kill, closeInput, emitLine, emitExit };
+        workers.push(mockWorker);
+        queueMicrotask(() =>
+          emitLine({
+            id: 0,
+            type: 'ready',
+            ok: true,
+            voiceAvailable: true,
+            voices: activeWorkersList
+          })
+        );
+        return handle;
       }
     });
+
+    // Script safety & Windows CreateProcessW encoded command-line budget
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain("-eq 'IAsyncOperation`1'");
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('-eq "IAsyncOperation`1"');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain('$v.Id -eq $script:targetRawId');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('$_.DisplayName -eq');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('Get-Sapi5Voices');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('Speak-Sapi5');
+    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain('$ProgressPreference = "SilentlyContinue"');
+    const encodedLen = Buffer.from(LOCAL_SPEECH_BRIDGE_SCRIPT, 'utf16le').toString('base64').length;
+    expect(encodedLen).toBeLessThan(28_000);
+
+    // 1. Warmup spawns worker ONCE; listVoices + two speak calls reuse the EXACT SAME worker!
+    await service.warmup();
+    expect(workers).toHaveLength(1);
 
     const voices = await service.listVoices();
     expect(voices).toHaveLength(1);
@@ -285,17 +357,9 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
     expect(isAllowedTaskDockVoice({ id: 'onecore:Microsoft David', provider: 'onecore' })).toBe(
       false
     );
+    expect(workers).toHaveLength(1);
 
-    // Regression checks for exact OneCore reflection quoting, strict ID match, and zero SAPI 5 fallback
-    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain("-eq 'IAsyncOperation`1'");
-    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('-eq "IAsyncOperation`1"');
-    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain('$_.Id -eq $rawId');
-    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('$_.DisplayName -eq $rawId');
-    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('Get-Sapi5Voices');
-    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).not.toContain('Speak-Sapi5');
-    expect(LOCAL_SPEECH_BRIDGE_SCRIPT).toContain('$ProgressPreference = "SilentlyContinue"');
-
-    // Special characters (quotes, $, backticks, semicolons, newlines) stay strictly in stdin JSON
+    // Special characters (quotes, $, backticks, semicolons, newlines) stay strictly in NDJSON stdin
     const trickyText = 'Hey "Alex" `$(whoami)`; Remove-Item C:\\nope\nLine 2';
     const speakRes = await service.speak(trickyText, {
       voiceId: 'sapi5:Microsoft Zira Desktop',
@@ -303,34 +367,27 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
       volume: 75
     });
     expect(speakRes).toEqual({ ok: true, provider: 'onecore', playbackCompleted: true });
-    expect(capturedCalls[1].script).toBe(LOCAL_SPEECH_BRIDGE_SCRIPT);
-    expect(capturedCalls[1].script).not.toContain('Remove-Item');
-    expect(capturedCalls[1].payload.text).toBe(trickyText);
-    // Always targets exact David OneCore provider + ID (never SAPI 5 or another voice)
-    expect(capturedCalls[1].payload.voiceId).toBe(DAVID_ONECORE_VOICE_ID);
-    expect(capturedCalls[1].payload.providerOrder).toEqual(['onecore']);
+    expect(workers).toHaveLength(1); // REUSED!
+    const speakReq1 = workers[0].sent.find((r) => r.mode === 'speak');
+    expect(speakReq1?.text).toBe(trickyText);
+    expect(speakReq1?.voiceId).toBe(DAVID_ONECORE_VOICE_ID);
 
-    // Omitting voiceId still strictly targets exact David OneCore with no SAPI 5 fallback
-    await service.speak('Auto voice check');
-    expect(capturedCalls[2].payload.voiceId).toBe(DAVID_ONECORE_VOICE_ID);
-    expect(capturedCalls[2].payload.providerOrder).toEqual(['onecore']);
+    // Second utterance (e.g. ready line) also reuses the SAME warm worker!
+    const speakRes2 = await service.speak('Workspace is open.');
+    expect(speakRes2).toEqual({ ok: true, provider: 'onecore', playbackCompleted: true });
+    expect(workers).toHaveLength(1);
 
-    // Missing David OneCore returns clear unavailable message without fallback
-    const missingDavidService = createLocalVoiceService({
-      runBridge: () => ({
-        cancel: vi.fn(),
-        result: Promise.resolve({
-          exitCode: 1,
-          stdout: JSON.stringify({
-            ok: false,
-            playbackCompleted: false,
-            error: 'onecore: Requested OneCore voice was not found.'
-          }),
-          stderr: ''
-        })
-      })
-    });
-    const missingRes = await missingDavidService.speak('Hello');
+    // Calling cancel() when idle keeps the warm worker alive (zero unnecessary respawn)
+    service.cancel();
+    expect(workers[0].kill).not.toHaveBeenCalled();
+
+    // 2. Truthful error & completion checks on the same warm worker
+    customSpeakResponse = {
+      ok: false,
+      playbackCompleted: false,
+      error: 'onecore: Requested OneCore voice was not found.'
+    };
+    const missingRes = await service.speak('Hello');
     expect(missingRes).toEqual({
       ok: false,
       playbackCompleted: false,
@@ -338,96 +395,98 @@ describe('Voice Announcements Subphase A — Defaults, Tokens, Config & Hidden S
     });
     expect(missingRes.error).toContain(DAVID_ONECORE_DISPLAY_LABEL);
 
-    // Unexpected non-OneCore provider response MUST be rejected
-    const wrongProviderService = createLocalVoiceService({
-      runBridge: () => ({
-        cancel: vi.fn(),
-        result: Promise.resolve({
-          exitCode: 0,
-          stdout: JSON.stringify({ ok: true, provider: 'sapi5', playbackCompleted: true }),
-          stderr: ''
-        })
-      })
-    });
-    const wrongProviderRes = await wrongProviderService.speak('Hello');
-    expect(wrongProviderRes).toEqual({
+    customSpeakResponse = { ok: true, provider: 'sapi5', playbackCompleted: true };
+    expect(await service.speak('Hello')).toEqual({
       ok: false,
       playbackCompleted: false,
       error: DAVID_ONECORE_UNAVAILABLE_MESSAGE
     });
 
-    // Synthesis/exit-0 without playbackCompleted=true MUST NOT claim audio played!
-    const unconfirmedService = createLocalVoiceService({
-      runBridge: () => ({
-        cancel: vi.fn(),
-        result: Promise.resolve({
-          exitCode: 0,
-          stdout: JSON.stringify({ ok: true, provider: 'onecore' }),
-          stderr: ''
-        })
-      })
-    });
-    const unconfirmedRes = await unconfirmedService.speak('Hello');
+    customSpeakResponse = { ok: true, provider: 'onecore' };
+    const unconfirmedRes = await service.speak('Hello');
     expect(unconfirmedRes.ok).toBe(false);
     expect(unconfirmedRes.playbackCompleted).toBe(false);
     expect(unconfirmedRes.error).toMatch(/playback.*not confirmed/i);
+    customSpeakResponse = null;
 
-    const silentExitService = createLocalVoiceService({
-      runBridge: () => ({
-        cancel: vi.fn(),
-        result: Promise.resolve({ exitCode: 0, stdout: '', stderr: '' })
-      })
-    });
-    const silentExitRes = await silentExitService.speak('Hello');
-    expect(silentExitRes.ok).toBe(false);
-    expect(silentExitRes.playbackCompleted).toBe(false);
+    // 3. Cancellation while actively speaking kills busy worker immediately; next call recovers on a fresh worker
+    autoRespondSpeak = false;
+    const cancelledPromise = service.speak('Long opening sentence...');
+    await new Promise((r) => setTimeout(r, 15));
+    expect(service.isSpeaking()).toBe(true);
+    service.cancel();
+    expect(workers[0].kill).toHaveBeenCalledTimes(1);
+    expect(service.isSpeaking()).toBe(false);
+    expect(await cancelledPromise).toEqual({ ok: false, cancelled: true });
 
-    // Active speech cancellation terminates only the active handle and marks cancelled cleanly
-    let resolvePending!: (val: { exitCode: number; stdout: string; stderr: string }) => void;
-    const activeCancel = vi.fn();
-    const cancelableService = createLocalVoiceService({
-      runBridge: () => ({
-        cancel: activeCancel,
-        result: new Promise((resolve) => {
-          resolvePending = resolve;
-        })
-      })
-    });
+    autoRespondSpeak = true;
+    const recoveredAfterCancel = await service.speak('Fresh utterance after cancel');
+    expect(recoveredAfterCancel).toEqual({ ok: true, provider: 'onecore', playbackCompleted: true });
+    expect(workers).toHaveLength(2);
 
-    const pendingSpeak = cancelableService.speak('Opening...');
-    expect(cancelableService.isSpeaking()).toBe(true);
-    cancelableService.cancel();
-    expect(activeCancel).toHaveBeenCalledTimes(1);
-    expect(cancelableService.isSpeaking()).toBe(false);
-    resolvePending({ exitCode: -1, stdout: '', stderr: '' });
-    expect(await pendingSpeak).toEqual({ ok: false, cancelled: true });
+    // 4. Worker crash mid-request returns truthful failure and transparently recovers on next request
+    autoRespondSpeak = false;
+    const crashPromise = service.speak('Crash test');
+    await new Promise((r) => setTimeout(r, 15));
+    workers[1].emitExit(1, new Error('Simulated worker crash'));
+    const crashRes = await crashPromise;
+    expect(crashRes.ok).toBe(false);
+    expect(crashRes.playbackCompleted).toBe(false);
+    expect(crashRes.error).toMatch(/Simulated worker crash/);
 
-    // Throwing bridge never rejects (silent error isolation)
-    const failingService = createLocalVoiceService({
-      runBridge: () => {
-        throw new Error('Speech engine unavailable');
-      }
-    });
-    expect(await failingService.listVoices()).toEqual([]);
-    const errRes = await failingService.speak('Hello');
-    expect(errRes.ok).toBe(false);
-    expect(errRes.error).toMatch(/Speech engine unavailable/);
-    expect(await failingService.speak('   ')).toEqual({ ok: true });
+    autoRespondSpeak = true;
+    const recoveredAfterCrash = await service.speak('Recovered after crash');
+    expect(recoveredAfterCrash).toEqual({ ok: true, provider: 'onecore', playbackCompleted: true });
+    expect(workers).toHaveLength(3);
+
+    // 5. Timeout kills hung worker, reports truthful timeout error, and recovers cleanly
+    hangNextSpeak = true;
+    const timeoutRes = await service.speak('Hung utterance');
+    expect(timeoutRes.ok).toBe(false);
+    expect(timeoutRes.playbackCompleted).toBe(false);
+    expect(timeoutRes.error).toMatch(/timed out/i);
+    expect(workers[2].kill).toHaveBeenCalledTimes(1);
+
+    hangNextSpeak = false;
+    activeWorkersList = [activeWorkersList[3]];
+    const recoveredAfterTimeout = await service.speak('Recovered after timeout');
+    expect(recoveredAfterTimeout).toEqual({ ok: true, provider: 'onecore', playbackCompleted: true });
+    expect(workers).toHaveLength(4);
+
+    // 6. Shutdown cleanup: dispose() cancels active speech, closes input, kills worker, and blocks respawns
+    autoRespondSpeak = false;
+    const quitPromise = service.speak('Interrupted by quit');
+    await new Promise((r) => setTimeout(r, 15));
+    service.dispose();
+    expect(workers[3].closeInput).toHaveBeenCalledTimes(1);
+    expect(workers[3].kill).toHaveBeenCalledTimes(1);
+    expect(await quitPromise).toEqual({ ok: false, cancelled: true });
+    await service.warmup();
+    expect(workers).toHaveLength(4); // No respawn after dispose!
+    expect(await service.speak('After dispose')).toEqual({ ok: false, cancelled: true });
+    expect(await service.speak('   ')).toEqual({ ok: true });
   });
 
-  it('discovers only exact Microsoft David (en-US, Male — OneCore) via the hidden PowerShell bridge without playing audio', async () => {
+  it('discovers only exact Microsoft David (en-US, Male — OneCore) on a single reusable PowerShell worker without playing audio, and disposes cleanly', async () => {
     if (process.platform !== 'win32') {
       return;
     }
-    const service = createLocalVoiceService({ listTimeoutMs: 10_000 });
-    const voices = await service.listVoices();
-    expect(voices.length).toBeLessThanOrEqual(1);
-    for (const v of voices) {
-      expect(v.id).toBe(DAVID_ONECORE_VOICE_ID);
-      expect(v.provider).toBe('onecore');
-      expect(v.name).toBe('Microsoft David');
-      expect(v.language).toBe('en-US');
-      expect(v.gender).toBe('Male');
+    const service = createLocalVoiceService({ readyTimeoutMs: 12_000, listTimeoutMs: 10_000 });
+    try {
+      await service.warmup();
+      const firstPass = await service.listVoices();
+      const secondPass = await service.listVoices();
+      expect(secondPass).toEqual(firstPass);
+      expect(firstPass.length).toBeLessThanOrEqual(1);
+      for (const v of firstPass) {
+        expect(v.id).toBe(DAVID_ONECORE_VOICE_ID);
+        expect(v.provider).toBe('onecore');
+        expect(v.name).toBe('Microsoft David');
+        expect(v.language).toBe('en-US');
+        expect(v.gender).toBe('Male');
+      }
+    } finally {
+      service.dispose();
     }
-  }, 15_000);
+  }, 20_000);
 });
