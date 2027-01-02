@@ -47,15 +47,19 @@ describe('Light/White Visual Theme Audit', () => {
     const indexHtml = fs.readFileSync(path.join(projectRoot, 'index.html'), 'utf-8');
 
     expect(tokensCss).toMatch(/color-scheme:\s*light;/i);
-    expect(tokensCss).toMatch(/--bg-canvas:\s*#eef1f4;/i);
+    expect(tokensCss).toMatch(/--bg-canvas:\s*#e9edf2;/i);
     expect(tokensCss).toMatch(/--bg-surface:\s*#fafbfc;/i);
     expect(tokensCss).toMatch(/--accent-primary:\s*#142b4a;/i);
     expect(tokensCss).toMatch(/--accent-primary-hover:\s*#1d3b63;/i);
-    expect(tokensCss).toMatch(/--accent-amber:\s*#c6a66b;/i);
+    expect(tokensCss).toMatch(/--accent-gold:\s*#b8862d;/i);
+    expect(tokensCss).toMatch(/--accent-gold-on-navy:\s*#d4a843;/i);
     expect(tokensCss).toMatch(/--border-subtle:\s*#c9d0d8;/i);
     expect(tokensCss).toMatch(/--text-primary:\s*#202833;/i);
     expect(tokensCss).toMatch(/--text-secondary:\s*#5f6b78;/i);
     expect(tokensCss).toMatch(/--status-success-text:\s*#2e7d52;/i);
+    expect(tokensCss).toMatch(/--radius-xs:\s*2px;/i);
+    expect(tokensCss).toMatch(/--radius-sm:\s*4px;/i);
+    expect(tokensCss).toMatch(/--radius-md:\s*6px;/i);
     expect(indexHtml).toMatch(/name="color-scheme"\s+content="light"/i);
 
     const uiFiles = [
@@ -102,7 +106,7 @@ describe('Light/White Visual Theme Audit', () => {
     const mainTs = fs.readFileSync(path.join(projectRoot, 'electron', 'main.ts'), 'utf-8');
 
     expect(mainTs).toContain("nativeTheme.themeSource = 'light'");
-    expect(mainTs).toContain("backgroundColor: '#EEF1F4'");
+    expect(mainTs).toContain("backgroundColor: '#E9EDF2'");
     expect(mainTs).toContain("const APP_USER_MODEL_ID = 'com.taskdock.desktop'");
     expect(mainTs).toContain('app.setAppUserModelId(APP_USER_MODEL_ID)');
     expect(mainTs).toContain('resolveAppIconPath');

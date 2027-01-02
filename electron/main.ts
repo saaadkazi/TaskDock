@@ -96,7 +96,7 @@ function createMainWindow(): BrowserWindow {
     height: 740,
     minWidth: 840,
     minHeight: 560,
-    backgroundColor: '#EEF1F4',
+    backgroundColor: '#E9EDF2',
     ...(iconPath ? { icon: iconPath } : {}),
     show: false,
     autoHideMenuBar: true,

@@ -1,18 +1,19 @@
-/* TaskDock Approved Light Visual System — Navy Identity & Muted Champagne Accent
- * Strictly light theme (no dark theme, no dark page backgrounds, no red).
- * Navy (#142B4A) is the primary action and selection color.
- * Muted champagne amber (#C6A66B) is reserved strictly for small interactive accents
- * and outer focus outlines paired with a 2px navy inner border for WCAG clarity.
+/* TaskDock Architectural Light Visual System — Navy & Intentional Brass Gold
+ * Strictly light theme (no dark theme, no dark page backgrounds, no red, no gradients/glow/bounce).
+ * Canvas (#E9EDF2) provides crisp depth behind flat #FAFBFC content sheets.
+ * Navy (#142B4A, hover #1D3B63) is the primary action and selection color.
+ * Brass gold (#B8862D on light, #D4A843 on navy) marks active indicators, edges, and focus.
+ * #C6A66B is retained as a compatibility token only and is not used as the main highlight.
  */
 :root {
   color-scheme: light;
 
-  /* Light Surfaces */
-  --bg-canvas: #eef1f4;
-  --bg-app-tint: #eef1f4;
+  /* Layered Light Surfaces */
+  --bg-canvas: #e9edf2;
+  --bg-app-tint: #e9edf2;
   --bg-sidebar: #e6ebf0;
   --bg-surface: #fafbfc;
-  --bg-surface-subtle: #f2f5f8;
+  --bg-surface-subtle: #f1f4f7;
   --bg-hover: #dfe5ec;
   --bg-active: #d5dde7;
 
@@ -27,17 +28,20 @@
   --text-muted: #5f6b78;
   --text-on-navy: #fafbfc;
 
-  /* Primary Navy Accent & Small Champagne Accent (no red accents, no large amber fills) */
+  /* Primary Navy & Intentional Brass Gold Accents */
   --accent-primary: #142b4a;
   --accent-primary-hover: #1d3b63;
   --accent-primary-active: #0f223b;
   --accent-primary-soft: #b8c4d4;
-  --accent-tint: #e8edf4;
-  --accent-amber: #c6a66b;
+  --accent-tint: #e7edf4;
+  --accent-gold: #b8862d;
+  --accent-gold-on-navy: #d4a843;
+  --accent-gold-tint: #f6eedb;
+  --accent-champagne-compat: #c6a66b;
 
-  /* Crisp Focus Indicator: 2px navy inner border + 2px champagne amber outer outline */
+  /* Crisp Focus Indicator: 2px navy inner border + 2px gold outer outline */
   --focus-inner-shadow: 0 0 0 2px #142b4a;
-  --focus-outer-outline: 2px solid #c6a66b;
+  --focus-outer-outline: 2px solid #b8862d;
 
   /* Status Tokens (Distinct warm notice ochre & approved status green #2E7D52) */
   --status-notice-bg: #fff8e6;
@@ -49,18 +53,18 @@
   --status-success-border: #2e7d52;
   --status-success-text: #2e7d52;
 
-  /* Typography, Radii & Elevation */
+  /* Typography, Tight Architectural Radii & Minimal Elevation */
   --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
-  --radius-xs: 5px;
-  --radius-sm: 7px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --shadow-xs: 0 1px 2px rgba(20, 43, 74, 0.05);
-  --shadow-sm: 0 2px 6px rgba(20, 43, 74, 0.07), 0 1px 2px rgba(20, 43, 74, 0.04);
-  --shadow-dialog: 0 20px 44px rgba(20, 43, 74, 0.16), 0 4px 12px rgba(20, 43, 74, 0.08);
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-dialog: 0 18px 40px rgba(20, 43, 74, 0.16), 0 3px 10px rgba(20, 43, 74, 0.08);
 
-  /* Motion (subtle 150–200 ms transitions; reduced-motion respected in app.css) */
+  /* Motion (subtle 160–190 ms transitions; reduced-motion respected in app.css) */
   --ease-ui: cubic-bezier(0.2, 0, 0, 1);
   --duration-fast: 160ms;
   --duration-base: 190ms;
