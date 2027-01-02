@@ -1,47 +1,53 @@
-/* TaskDock Light Visual System — Dark Charcoal/Navy Accent
+/* TaskDock Approved Light Visual System — Navy Identity & Muted Champagne Accent
  * Strictly light theme (no dark theme, no dark page backgrounds, no red).
- * Dark charcoal/navy is reserved for primary actions, selected indicators, and text accents.
+ * Navy (#142B4A) is the primary action and selection color.
+ * Muted champagne amber (#C6A66B) is reserved strictly for small interactive accents
+ * and outer focus outlines paired with a 2px navy inner border for WCAG clarity.
  */
 :root {
   color-scheme: light;
 
   /* Light Surfaces */
-  --bg-canvas: #ffffff;
-  --bg-app-tint: #f8fafc;
-  --bg-sidebar: #f3f5f8;
-  --bg-surface: #ffffff;
-  --bg-surface-subtle: #f8fafc;
-  --bg-hover: #edf1f6;
-  --bg-active: #e6ecf4;
+  --bg-canvas: #eef1f4;
+  --bg-app-tint: #eef1f4;
+  --bg-sidebar: #e6ebf0;
+  --bg-surface: #fafbfc;
+  --bg-surface-subtle: #f2f5f8;
+  --bg-hover: #dfe5ec;
+  --bg-active: #d5dde7;
 
-  /* Borders */
-  --border-subtle: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --border-focus: #16243b;
+  /* Borders & Separators */
+  --border-subtle: #c9d0d8;
+  --border-strong: #8090a2;
+  --border-focus: #142b4a;
 
   /* Typography */
-  --text-primary: #0f172a;
-  --text-secondary: #334155;
-  --text-muted: #526075;
+  --text-primary: #202833;
+  --text-secondary: #5f6b78;
+  --text-muted: #5f6b78;
+  --text-on-navy: #fafbfc;
 
-  /* Primary Accent: Premium Dark Charcoal / Navy (no red accents) */
-  --accent-primary: #16243b;
-  --accent-primary-hover: #233757;
-  --accent-primary-active: #0d1727;
-  --accent-primary-soft: #cbd5e1;
-  --accent-tint: #eef2f7;
-  --accent-ring: 0 0 0 3px rgba(22, 36, 59, 0.14);
-  --accent-ring-subtle: 0 0 0 2px rgba(22, 36, 59, 0.1);
+  /* Primary Navy Accent & Small Champagne Accent (no red accents, no large amber fills) */
+  --accent-primary: #142b4a;
+  --accent-primary-hover: #1d3b63;
+  --accent-primary-active: #0f223b;
+  --accent-primary-soft: #b8c4d4;
+  --accent-tint: #e8edf4;
+  --accent-amber: #c6a66b;
 
-  /* Status Tokens (Calm non-red amber & emerald) */
-  --status-notice-bg: #fffbeb;
-  --status-notice-border: #f59e0b;
-  --status-notice-border-soft: #fde68a;
-  --status-notice-text: #854d0e;
+  /* Crisp Focus Indicator: 2px navy inner border + 2px champagne amber outer outline */
+  --focus-inner-shadow: 0 0 0 2px #142b4a;
+  --focus-outer-outline: 2px solid #c6a66b;
 
-  --status-success-bg: #f0fdf4;
-  --status-success-border: #86efac;
-  --status-success-text: #166534;
+  /* Status Tokens (Distinct warm notice ochre & approved status green #2E7D52) */
+  --status-notice-bg: #fff8e6;
+  --status-notice-border: #c27803;
+  --status-notice-border-soft: #e5b869;
+  --status-notice-text: #7a4b00;
+
+  --status-success-bg: #f1f8f4;
+  --status-success-border: #2e7d52;
+  --status-success-text: #2e7d52;
 
   /* Typography, Radii & Elevation */
   --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -50,12 +56,12 @@
   --radius-sm: 7px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-dialog: 0 20px 44px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08);
+  --shadow-xs: 0 1px 2px rgba(20, 43, 74, 0.05);
+  --shadow-sm: 0 2px 6px rgba(20, 43, 74, 0.07), 0 1px 2px rgba(20, 43, 74, 0.04);
+  --shadow-dialog: 0 20px 44px rgba(20, 43, 74, 0.16), 0 4px 12px rgba(20, 43, 74, 0.08);
 
-  /* Motion */
+  /* Motion (subtle 150–200 ms transitions; reduced-motion respected in app.css) */
   --ease-ui: cubic-bezier(0.2, 0, 0, 1);
-  --duration-fast: 140ms;
-  --duration-base: 180ms;
+  --duration-fast: 160ms;
+  --duration-base: 190ms;
 }
