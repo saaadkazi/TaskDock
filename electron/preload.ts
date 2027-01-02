@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ACCOUNT_IPC_CHANNELS, AccountsApi } from '../shared/accountsApi';
 import type { COMPANION_IPC_CHANNELS, CompanionApi } from '../shared/companionApi';
+import type { VOICE_IPC_CHANNELS, VoiceApi } from '../shared/voiceApi';
+import type { VoiceSynthesisOptions } from '../shared/voice';
 import type {
   LAUNCH_IPC_CHANNELS,
   LaunchApi,
@@ -10,8 +12,10 @@ import type {
 import type { WORKSPACE_IPC_CHANNELS, WorkspacesApi } from '../shared/workspacesApi';
 import type {
   AccountProfileInput,
+  UserVoiceSettings,
   WordTemplateConfig,
-  WorkspaceResourceInput
+  WorkspaceResourceInput,
+  WorkspaceVoiceSettings
 } from '../shared/types';
 
 export interface TaskDockRuntimeInfo {
@@ -62,6 +66,15 @@ const COMPANION_CHANNELS: typeof COMPANION_IPC_CHANNELS = {
   getStatus: 'taskdock:companion:getStatus',
   install: 'taskdock:companion:install',
   uninstall: 'taskdock:companion:uninstall'
+};
+
+const VOICE_CHANNELS: typeof VOICE_IPC_CHANNELS = {
+  getSettings: 'taskdock:voice:getSettings',
+  saveSettings: 'taskdock:voice:saveSettings',
+  listVoices: 'taskdock:voice:listVoices',
+  preview: 'taskdock:voice:preview',
+  cancel: 'taskdock:voice:cancel',
+  setWorkspaceVoice: 'taskdock:voice:setWorkspaceVoice'
 };
 
 const runtimeInfo: TaskDockRuntimeInfo = {
@@ -133,10 +146,23 @@ const companionApi: CompanionApi = {
   uninstall: () => ipcRenderer.invoke(COMPANION_CHANNELS.uninstall)
 };
 
+const voiceApi: VoiceApi = {
+  getSettings: () => ipcRenderer.invoke(VOICE_CHANNELS.getSettings),
+  saveSettings: (settings: UserVoiceSettings | null) =>
+    ipcRenderer.invoke(VOICE_CHANNELS.saveSettings, settings),
+  listVoices: () => ipcRenderer.invoke(VOICE_CHANNELS.listVoices),
+  preview: (text: string, options?: VoiceSynthesisOptions) =>
+    ipcRenderer.invoke(VOICE_CHANNELS.preview, text, options),
+  cancel: () => ipcRenderer.invoke(VOICE_CHANNELS.cancel),
+  setWorkspaceVoice: (workspaceId: string, voice: WorkspaceVoiceSettings | null) =>
+    ipcRenderer.invoke(VOICE_CHANNELS.setWorkspaceVoice, workspaceId, voice)
+};
+
 contextBridge.exposeInMainWorld('taskDock', {
   getRuntimeInfo: (): TaskDockRuntimeInfo => runtimeInfo,
   accounts: accountsApi,
   workspaces: workspacesApi,
   launch: launchApi,
-  companion: companionApi
+  companion: companionApi,
+  voice: voiceApi
 });

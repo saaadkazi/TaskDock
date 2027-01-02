@@ -1566,6 +1566,147 @@ body,
 }
 
 /* ============================================================================
+ * Voice Settings & Per-Workspace Voice Announcements
+ * ========================================================================== */
+.voice-privacy-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.voice-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.voice-sliders-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.voice-value-pill {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--accent-primary);
+}
+
+.voice-range-input {
+  width: 100%;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.voice-test-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.voice-section-banner {
+  margin-bottom: 12px;
+}
+
+.voice-info-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 13px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--accent-tint);
+  border: 1px solid var(--border-strong);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.voice-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-subtle);
+  cursor: pointer;
+}
+
+.voice-toggle-row strong {
+  display: block;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.voice-toggle-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.voice-token-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.voice-token-hint code,
+.voice-privacy-note code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.voice-lines-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-line-card {
+  padding: 11px 13px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voice-line-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-resolved-preview {
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 6px 9px;
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.voice-resolved-label {
+  font-weight: 600;
+  color: var(--accent-primary);
+}
+
+/* ============================================================================
  * Responsive Breakpoints (840px minimum width through wide desktop monitors)
  * ========================================================================== */
 @media (max-width: 980px) {

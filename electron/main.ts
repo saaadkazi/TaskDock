@@ -6,18 +6,21 @@ import { LAUNCH_IPC_CHANNELS, type ShortcutLaunchEvent } from '../shared/launchA
 import { registerAccountIpcHandlers } from './ipc/accountsIpc';
 import { registerCompanionIpcHandlers } from './ipc/companionIpc';
 import { registerLaunchIpcHandlers } from './ipc/launchIpc';
+import { registerVoiceIpcHandlers } from './ipc/voiceIpc';
 import { registerWorkspaceIpcHandlers } from './ipc/workspacesIpc';
 import { createDefaultProcessRunner } from './launchers/processSpawn';
 import { launchWorkspace } from './launchers/workspaceOrchestrator';
 import { parseWorkspaceLaunchArg } from './shortcuts/workspaceShortcut';
 import { ConfigStore } from './storage/configStore';
 import { createLaunchVoiceCoordinator } from './voice/launchVoiceCoordinator';
+import { createLocalVoiceService } from './voice/localVoiceService';
 
 const APP_USER_MODEL_ID = 'com.taskdock.desktop';
 
 let mainWindow: BrowserWindow | null = null;
 const configStore = new ConfigStore();
-const voiceCoordinator = createLaunchVoiceCoordinator();
+const localVoiceService = createLocalVoiceService();
+const voiceCoordinator = createLaunchVoiceCoordinator({ voiceService: localVoiceService });
 let pendingShortcutEvent: ShortcutLaunchEvent | null = null;
 const activeShortcutWorkspaceIds = new Set<string>();
 
@@ -186,6 +189,7 @@ if (!hasSingleInstanceLock) {
     registerWorkspaceIpcHandlers(configStore, () => mainWindow);
     registerLaunchIpcHandlers(configStore, voiceCoordinator);
     registerCompanionIpcHandlers();
+    registerVoiceIpcHandlers(configStore, localVoiceService);
     app.on('before-quit', () => {
       voiceCoordinator.cancelActive();
     });

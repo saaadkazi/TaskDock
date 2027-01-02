@@ -2,10 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AccountsApi } from '../shared/accountsApi';
 import type { CompanionApi, CompanionExtensionStatus } from '../shared/companionApi';
 import type { LaunchApi, ShortcutLaunchEvent } from '../shared/launchApi';
-import type { Workspace } from '../shared/types';
+import type { UserVoiceSettings, Workspace } from '../shared/types';
+import type { LocalVoiceInfo } from '../shared/voice';
+import type { VoiceApi } from '../shared/voiceApi';
 import type { WorkspacesApi } from '../shared/workspacesApi';
 import taskDockLogo from './assets/taskdock-logo.svg';
-import { IconPlus, IconPuzzle, IconUser } from './components/Icons';
+import { IconPlus, IconPuzzle, IconUser, IconVolume } from './components/Icons';
+import { VoiceSettingsDialog } from './components/VoiceSettingsDialog';
 import { AccountsView } from './views/AccountsView';
 import { WorkspacesView, type ExternalCompanionControl } from './views/WorkspacesView';
 
@@ -16,9 +19,16 @@ export interface AppProps {
   workspacesApi?: WorkspacesApi;
   launchApi?: LaunchApi;
   companionApi?: CompanionApi;
+  voiceApi?: VoiceApi;
 }
 
-export function App({ accountsApi, workspacesApi, launchApi, companionApi }: AppProps = {}) {
+export function App({
+  accountsApi,
+  workspacesApi,
+  launchApi,
+  companionApi,
+  voiceApi
+}: AppProps = {}) {
   const [activeView, setActiveView] = useState<ShellView>('workspaces');
   const [sidebarWorkspaces, setSidebarWorkspaces] = useState<Workspace[]>([]);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
@@ -34,10 +44,19 @@ export function App({ accountsApi, workspacesApi, launchApi, companionApi }: App
   const [companionNotice, setCompanionNotice] = useState<string | null>(null);
   const [companionError, setCompanionError] = useState<string | null>(null);
 
+  // Global Voice Settings & dynamically discovered local Windows voices
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState<boolean>(false);
+  const [userVoiceSettings, setUserVoiceSettings] = useState<UserVoiceSettings | undefined>(
+    undefined
+  );
+  const [availableVoices, setAvailableVoices] = useState<LocalVoiceInfo[]>([]);
+  const [voicesLoaded, setVoicesLoaded] = useState<boolean>(false);
+
   const resolvedWorkspacesApi = workspacesApi ?? window.taskDock?.workspaces;
   const resolvedAccountsApi = accountsApi ?? window.taskDock?.accounts;
   const resolvedLaunchApi = launchApi ?? window.taskDock?.launch;
   const resolvedCompanionApi = companionApi ?? window.taskDock?.companion;
+  const resolvedVoiceApi = voiceApi ?? window.taskDock?.voice;
 
   const refreshSidebarWorkspaces = useCallback(async () => {
     if (!resolvedWorkspacesApi) return;
@@ -69,11 +88,41 @@ export function App({ accountsApi, workspacesApi, launchApi, companionApi }: App
     }
   }, [resolvedCompanionApi]);
 
+  const refreshVoiceSettings = useCallback(async () => {
+    if (!resolvedVoiceApi) return;
+    const res = await resolvedVoiceApi.getSettings();
+    if (res.ok) {
+      setUserVoiceSettings(res.value);
+    }
+  }, [resolvedVoiceApi]);
+
+  const refreshAvailableVoices = useCallback(async () => {
+    if (!resolvedVoiceApi) {
+      setVoicesLoaded(true);
+      return;
+    }
+    const res = await resolvedVoiceApi.listVoices();
+    if (res.ok) {
+      setAvailableVoices(res.value);
+    } else {
+      setAvailableVoices([]);
+    }
+    setVoicesLoaded(true);
+  }, [resolvedVoiceApi]);
+
   useEffect(() => {
     void refreshSidebarWorkspaces();
     void refreshSidebarAccounts();
     void refreshCompanionStatus();
-  }, [refreshSidebarWorkspaces, refreshSidebarAccounts, refreshCompanionStatus]);
+    void refreshVoiceSettings();
+    void refreshAvailableVoices();
+  }, [
+    refreshSidebarWorkspaces,
+    refreshSidebarAccounts,
+    refreshCompanionStatus,
+    refreshVoiceSettings,
+    refreshAvailableVoices
+  ]);
 
   const handleInstallCompanion = useCallback(async () => {
     if (!resolvedCompanionApi) return;
@@ -274,6 +323,17 @@ export function App({ accountsApi, workspacesApi, launchApi, companionApi }: App
             </span>
           </button>
 
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => setVoiceSettingsOpen(true)}
+          >
+            <span className="nav-item-label">
+              <IconVolume size={15} />
+              <span>Voice Settings</span>
+            </span>
+          </button>
+
           {companionStatus && (
             <div className="sidebar-companion" aria-label="Antigravity Companion status">
               <div className="sidebar-companion-row">
@@ -336,6 +396,11 @@ export function App({ accountsApi, workspacesApi, launchApi, companionApi }: App
             accountsApi={accountsApi}
             launchApi={launchApi}
             companionApi={companionApi}
+            voiceApi={resolvedVoiceApi}
+            userVoiceSettings={userVoiceSettings}
+            availableVoices={availableVoices}
+            voicesLoaded={voicesLoaded}
+            onOpenVoiceSettings={() => setVoiceSettingsOpen(true)}
             managedByShell
             externalSelectedWorkspaceId={selectedWorkspaceId}
             initialSelectedWorkspaceId={selectedWorkspaceId}
@@ -355,6 +420,17 @@ export function App({ accountsApi, workspacesApi, launchApi, companionApi }: App
           />
         )}
       </main>
+
+      <VoiceSettingsDialog
+        open={voiceSettingsOpen}
+        voiceApi={resolvedVoiceApi}
+        initialSettings={userVoiceSettings}
+        availableVoices={availableVoices}
+        voicesLoaded={voicesLoaded}
+        onRefreshVoices={refreshAvailableVoices}
+        onSaved={(saved) => setUserVoiceSettings(saved)}
+        onClose={() => setVoiceSettingsOpen(false)}
+      />
     </div>
   );
 }

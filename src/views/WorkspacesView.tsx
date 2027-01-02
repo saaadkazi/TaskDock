@@ -14,10 +14,13 @@ import type {
   DesktopAppResource,
   LocalFileResource,
   PlainFolderResource,
+  UserVoiceSettings,
   WordTemplateConfig,
   Workspace,
   WorkspaceResourceInput
 } from '../../shared/types';
+import type { LocalVoiceInfo } from '../../shared/voice';
+import type { VoiceApi } from '../../shared/voiceApi';
 import {
   isAntigravityCommand,
   isAntigravityFolder,
@@ -41,11 +44,13 @@ import {
   IconShortcut,
   IconTerminal,
   IconTrash,
+  IconVolume,
   IconWordDoc
 } from '../components/Icons';
 import { LaunchResultsPanel } from '../components/LaunchResultsPanel';
 import { ModalDialog } from '../components/ModalDialog';
 import { WordTemplateSection } from '../components/WordTemplateSection';
+import { WorkspaceVoiceSection } from '../components/WorkspaceVoiceSection';
 
 type LocalResource =
   | PlainFolderResource
@@ -55,7 +60,7 @@ type LocalResource =
 
 type LocalResourceType = LocalResource['type'];
 
-export type WorkspaceSectionTab = 'local' | 'commands' | 'links' | 'word';
+export type WorkspaceSectionTab = 'local' | 'commands' | 'links' | 'word' | 'voice';
 
 export interface ExternalCompanionControl {
   status: CompanionExtensionStatus | null;
@@ -72,6 +77,11 @@ interface WorkspacesViewProps {
   accountsApi?: AccountsApi;
   launchApi?: LaunchApi;
   companionApi?: CompanionApi;
+  voiceApi?: VoiceApi;
+  userVoiceSettings?: UserVoiceSettings;
+  availableVoices?: LocalVoiceInfo[];
+  voicesLoaded?: boolean;
+  onOpenVoiceSettings?: () => void;
   managedByShell?: boolean;
   externalSelectedWorkspaceId?: string | null;
   initialSelectedWorkspaceId?: string | null;
@@ -131,7 +141,7 @@ const RESOURCE_META: Record<LocalResourceType, ResourceMeta> = {
   }
 };
 
-const TAB_ORDER: WorkspaceSectionTab[] = ['local', 'commands', 'links', 'word'];
+const TAB_ORDER: WorkspaceSectionTab[] = ['local', 'commands', 'links', 'word', 'voice'];
 
 function isLocalResource(resource: Workspace['resources'][number]): resource is LocalResource {
   return (
@@ -166,6 +176,11 @@ export function WorkspacesView({
   accountsApi,
   launchApi,
   companionApi,
+  voiceApi,
+  userVoiceSettings,
+  availableVoices = [],
+  voicesLoaded = false,
+  onOpenVoiceSettings,
   managedByShell = false,
   externalSelectedWorkspaceId,
   initialSelectedWorkspaceId = null,
@@ -182,6 +197,7 @@ export function WorkspacesView({
   const resolvedAccountsApi = accountsApi ?? window.taskDock?.accounts;
   const resolvedLaunchApi = launchApi ?? window.taskDock?.launch;
   const resolvedCompanionApi = companionApi ?? window.taskDock?.companion;
+  const resolvedVoiceApi = voiceApi ?? window.taskDock?.voice;
 
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
@@ -1385,6 +1401,23 @@ export function WorkspacesView({
                     />
                   )}
                 </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-voice"
+                  aria-controls="panel-voice"
+                  aria-selected={activeTab === 'voice'}
+                  className="section-tab"
+                  onClick={() => setActiveTab('voice')}
+                  onKeyDown={(e) => handleTabKeyDown(e, 'voice')}
+                >
+                  <IconVolume size={14} />
+                  <span>Voice</span>
+                  <span className="tab-count">
+                    {selectedWorkspace.voice?.enabled ? 'On' : 'Off'}
+                  </span>
+                </button>
               </div>
             </div>
           </header>
@@ -1729,6 +1762,25 @@ export function WorkspacesView({
                     onPickFolder={() => (api ? api.pickFolder() : Promise.resolve(null))}
                     isSelected={isWordTemplateSelected}
                     onToggleSelect={() => setWordTemplateSelected((prev) => !prev)}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'voice' && (
+                <div role="tabpanel" id="panel-voice" aria-labelledby="tab-voice">
+                  <WorkspaceVoiceSection
+                    key={`voice-${selectedWorkspace.id}`}
+                    workspaceId={selectedWorkspace.id}
+                    workspaceName={selectedWorkspace.name}
+                    workspaceVoice={selectedWorkspace.voice}
+                    userVoiceSettings={userVoiceSettings}
+                    availableVoices={availableVoices}
+                    voicesLoaded={voicesLoaded}
+                    voiceApi={resolvedVoiceApi}
+                    onSaved={() => {
+                      void loadWorkspaces(selectedWorkspace.id);
+                    }}
+                    onOpenVoiceSettings={onOpenVoiceSettings}
                   />
                 </div>
               )}

@@ -180,3 +180,12 @@ export function IconExternalWindow(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconVolume(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.5 8h2.8L10 5v10l-3.7-3H3.5V8z" />
+      <path d="M13 7.2a4 4 0 010 5.6M15.4 5.2a7 7 0 010 9.6" />
+    </Svg>
+  );
+}
