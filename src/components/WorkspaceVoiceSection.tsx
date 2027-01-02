@@ -216,7 +216,7 @@ export function WorkspaceVoiceSection({
   return (
     <div className="panel-card voice-section-panel">
       <div className="section-toolbar voice-section-header">
-        <div>
+        <div className="voice-section-heading">
           <h3 className="list-section-title">Voice Announcements (Local)</h3>
           <p className="section-subtitle">
             Optional local Windows speech announcements for &ldquo;{workspaceName}&rdquo;. Speech
@@ -225,7 +225,11 @@ export function WorkspaceVoiceSection({
         </div>
 
         {onOpenVoiceSettings && (
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenVoiceSettings}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm voice-global-settings-btn"
+            onClick={onOpenVoiceSettings}
+          >
             <IconVolume size={14} />
             <span>Global Voice Settings</span>
           </button>
@@ -281,45 +285,45 @@ export function WorkspaceVoiceSection({
           <span className="voice-toggle-body">
             <span className="voice-toggle-title-row">
               <strong>Enable voice announcements for this workspace</strong>
-              <span
-                className={
-                  enabled
-                    ? 'voice-state-pill voice-state-pill-on'
-                    : 'voice-state-pill voice-state-pill-off'
-                }
-                aria-hidden="true"
-              >
-                {enabled ? 'On' : 'Off'}
+              <span className="voice-toggle-desc">
+                Keep &ldquo;{workspaceName}&rdquo; silent when turned off.
               </span>
             </span>
-            <span className="voice-toggle-desc">
-              Turn off to keep &ldquo;{workspaceName}&rdquo; silent while leaving other workspaces
-              unchanged.
-            </span>
+          </span>
+          <span
+            className={
+              enabled
+                ? 'voice-state-pill voice-state-pill-on'
+                : 'voice-state-pill voice-state-pill-off'
+            }
+            aria-hidden="true"
+          >
+            {enabled ? 'On' : 'Off'}
           </span>
         </label>
 
-        <div className="voice-token-hint voice-token-bar">
-          Available tokens: <code>{'{name}'}</code> and <code>{'{workspaceName}'}</code>. Leave a
-          field blank to use its exact default sentence.
-        </div>
+        <p className="voice-token-hint">
+          Tokens: <code>{'{name}'}</code> and <code>{'{workspaceName}'}</code>. Leave a field blank
+          to use its default sentence.
+        </p>
 
         <div className="voice-lines-stack">
-          {lines.map((item) => (
-            <article key={item.key} className={`voice-line-card ${item.toneClass}`}>
-              <div className="voice-line-card-header">
-                <div className="voice-line-heading">
-                  <span className="voice-step-pill" aria-hidden="true">
-                    {item.stepLabel}
-                  </span>
-                  <label
-                    htmlFor={`ws-voice-${item.key}`}
-                    className="form-label voice-line-label"
-                  >
-                    {item.label}
-                  </label>
-                </div>
-                <div className="voice-line-actions">
+          {lines.map((item) => {
+            const previewText = resolvedPreviewText(item.key);
+            return (
+              <article key={item.key} className={`voice-line-card ${item.toneClass}`}>
+                <div className="voice-line-card-header">
+                  <div className="voice-line-heading">
+                    <span className="voice-step-tag" aria-hidden="true">
+                      {item.stepLabel}
+                    </span>
+                    <label
+                      htmlFor={`ws-voice-${item.key}`}
+                      className="form-label voice-line-label"
+                    >
+                      {item.label}
+                    </label>
+                  </div>
                   {item.value.trim().length > 0 && (
                     <button
                       type="button"
@@ -329,10 +333,22 @@ export function WorkspaceVoiceSection({
                       Reset to default
                     </button>
                   )}
+                </div>
+
+                <div className="voice-line-input-row">
+                  <input
+                    id={`ws-voice-${item.key}`}
+                    type="text"
+                    className="form-input"
+                    value={item.value}
+                    onChange={(e) => item.setValue(e.target.value)}
+                    placeholder={item.defaultText}
+                    autoComplete="off"
+                  />
                   {previewingLine === item.key ? (
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
+                      className="btn btn-secondary btn-sm voice-line-preview-btn"
                       onClick={handleStopPreview}
                     >
                       Stop
@@ -349,25 +365,15 @@ export function WorkspaceVoiceSection({
                     </button>
                   )}
                 </div>
-              </div>
 
-              <input
-                id={`ws-voice-${item.key}`}
-                type="text"
-                className="form-input"
-                value={item.value}
-                onChange={(e) => item.setValue(e.target.value)}
-                placeholder={item.defaultText}
-                autoComplete="off"
-              />
-
-              <span className="form-hint voice-line-helper">{item.hint}</span>
-              <div className="voice-resolved-preview">
-                <span className="voice-resolved-label">Will speak:</span>{' '}
-                <span className="voice-resolved-text">{resolvedPreviewText(item.key)}</span>
-              </div>
-            </article>
-          ))}
+                <div className="voice-resolved-preview" title={previewText}>
+                  <span className="voice-resolved-label">Will speak:</span>{' '}
+                  <span className="voice-resolved-text">{previewText}</span>
+                </div>
+                <span className="voice-line-helper">{item.hint}</span>
+              </article>
+            );
+          })}
         </div>
 
         <div className="voice-section-footer">
