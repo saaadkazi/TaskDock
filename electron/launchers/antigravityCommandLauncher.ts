@@ -292,26 +292,36 @@ function applyAckResults(
   }
 }
 
+export interface PendingAntigravityCommandWait {
+  requestId: string;
+  requestPath: string;
+  ackPath: string;
+  requestsDir: string;
+  projectFolder: AntigravityFolderResource;
+  commands: readonly AntigravityCommandResource[];
+  validCommands: AntigravityCommandResource[];
+  ackTimeoutMs: number;
+  pollIntervalMs: number;
+  sleep: (ms: number) => Promise<void>;
+}
+
+export interface DispatchedAntigravityCommandGroup {
+  folderResult: ResourceLaunchResult;
+  resultByCommandId: Map<string, ResourceLaunchResult>;
+  pendingWait?: PendingAntigravityCommandWait;
+}
+
 /**
- * Runs a group of Antigravity integrated-terminal commands belonging to a single
- * Antigravity project folder using TaskDock's first-party companion extension and
- * local handoff files under %LOCALAPPDATA%\TaskDock\terminal-requests\.
- *
- * Strictly enforces approved scope boundaries:
- * - Never falls back to external PowerShell, Command Prompt, or Windows Terminal.
- * - Never writes any files into user project folders.
- * - Respects Antigravity Workspace Trust and reports pending trust without bypassing it.
- * - Prevents duplicate execution on retries and reports unconfirmed late claims truthfully.
+ * Phase 1 (non-terminal): validates command folders, checks companion status, deduplicates
+ * pending folder requests, queues request-<id>.json, and opens the Antigravity IDE window
+ * WITHOUT waiting for the 45-second companion acknowledgement.
  */
-export async function launchAntigravityCommandGroup(
+export async function dispatchAntigravityCommandGroup(
   projectFolder: AntigravityFolderResource,
   commands: readonly AntigravityCommandResource[],
   openProjectWindow: () => Promise<ResourceLaunchResult>,
   deps: AntigravityCommandLauncherDeps = {}
-): Promise<{
-  folderResult: ResourceLaunchResult;
-  commandResults: ResourceLaunchResult[];
-}> {
+): Promise<DispatchedAntigravityCommandGroup> {
   const statPath = deps.statPath ?? defaultStatPath;
   const requestsDir = (deps.getRequestsDir ?? (() => resolveTerminalRequestsDir(deps.baseEnv)))();
   const ackTimeoutMs = deps.ackTimeoutMs ?? DEFAULT_ACK_TIMEOUT_MS;
@@ -354,10 +364,7 @@ export async function launchAntigravityCommandGroup(
   // 2. Check companion extension availability (never silently fall back to external shells)
   if (validCommands.length === 0) {
     const folderResult = await openProjectWindow();
-    return {
-      folderResult,
-      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
-    };
+    return { folderResult, resultByCommandId };
   }
 
   const companionStatus = await getCompanionExtensionStatus({
@@ -378,10 +385,7 @@ export async function launchAntigravityCommandGroup(
           'Antigravity IDE installation was not found on this PC. TaskDock will not fall back to PowerShell, Command Prompt, or Windows Terminal.'
       });
     }
-    return {
-      folderResult,
-      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
-    };
+    return { folderResult, resultByCommandId };
   }
 
   if (!companionStatus.installed) {
@@ -397,10 +401,7 @@ export async function launchAntigravityCommandGroup(
           'TaskDock Companion extension is not installed in Antigravity IDE. Click "Install Companion Extension" in the Antigravity Terminal Commands section first; TaskDock will not fall back to external terminals.'
       });
     }
-    return {
-      folderResult,
-      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
-    };
+    return { folderResult, resultByCommandId };
   }
 
   // 3. Deduplicate any earlier pending/expired requests for this folder before queueing
@@ -427,10 +428,7 @@ export async function launchAntigravityCommandGroup(
         message: `An earlier request for this project folder is already claimed and being dispatched by Antigravity IDE. Check the Antigravity integrated terminal before retrying "${cmd.label}" to avoid duplicate terminals.`
       });
     }
-    return {
-      folderResult,
-      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
-    };
+    return { folderResult, resultByCommandId };
   }
 
   // 4. Queue local handoff request under %LOCALAPPDATA%\TaskDock\terminal-requests\ BEFORE opening window
@@ -464,10 +462,7 @@ export async function launchAntigravityCommandGroup(
         message: `Failed to queue terminal command "${cmd.label}" for Antigravity IDE: ${reason}`
       });
     }
-    return {
-      folderResult,
-      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
-    };
+    return { folderResult, resultByCommandId };
   }
 
   // 5. Open the associated Antigravity IDE project folder in a new window
@@ -489,14 +484,58 @@ export async function launchAntigravityCommandGroup(
         message: `Could not run "${cmd.label}" because its associated Antigravity project folder failed to open: ${folderResult.message}`
       });
     }
+    return { folderResult, resultByCommandId };
+  }
+
+  return {
+    folderResult,
+    resultByCommandId,
+    pendingWait: {
+      requestId,
+      requestPath,
+      ackPath: path.join(requestsDir, `ack-${requestId}.json`),
+      requestsDir,
+      projectFolder,
+      commands,
+      validCommands,
+      ackTimeoutMs,
+      pollIntervalMs,
+      sleep
+    }
+  };
+}
+
+/**
+ * Phase 2 (terminal ack only): waits for companion extension acknowledgement, handling
+ * timeouts, late claims, cancellation markers, Workspace Trust pending, and omitted entries.
+ */
+export async function awaitAntigravityCommandGroupAck(
+  dispatched: DispatchedAntigravityCommandGroup
+): Promise<{
+  folderResult: ResourceLaunchResult;
+  commandResults: ResourceLaunchResult[];
+}> {
+  const { folderResult, resultByCommandId, pendingWait } = dispatched;
+  if (!pendingWait) {
     return {
       folderResult,
-      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
+      commandResults: Array.from(resultByCommandId.values())
     };
   }
 
-  // 6. Wait for companion extension acknowledgement (respecting Workspace Trust)
-  const ackPath = path.join(requestsDir, `ack-${requestId}.json`);
+  const {
+    requestId,
+    requestPath,
+    ackPath,
+    requestsDir,
+    projectFolder,
+    commands,
+    validCommands,
+    ackTimeoutMs,
+    pollIntervalMs,
+    sleep
+  } = pendingWait;
+
   const deadline = Date.now() + ackTimeoutMs;
   let ack: CompanionTerminalAckPayload | null = null;
 
@@ -581,4 +620,33 @@ export async function launchAntigravityCommandGroup(
     folderResult,
     commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
   };
+}
+
+/**
+ * Runs a group of Antigravity integrated-terminal commands belonging to a single
+ * Antigravity project folder using TaskDock's first-party companion extension and
+ * local handoff files under %LOCALAPPDATA%\TaskDock\terminal-requests\.
+ *
+ * Strictly enforces approved scope boundaries:
+ * - Never falls back to external PowerShell, Command Prompt, or Windows Terminal.
+ * - Never writes any files into user project folders.
+ * - Respects Antigravity Workspace Trust and reports pending trust without bypassing it.
+ * - Prevents duplicate execution on retries and reports unconfirmed late claims truthfully.
+ */
+export async function launchAntigravityCommandGroup(
+  projectFolder: AntigravityFolderResource,
+  commands: readonly AntigravityCommandResource[],
+  openProjectWindow: () => Promise<ResourceLaunchResult>,
+  deps: AntigravityCommandLauncherDeps = {}
+): Promise<{
+  folderResult: ResourceLaunchResult;
+  commandResults: ResourceLaunchResult[];
+}> {
+  const dispatched = await dispatchAntigravityCommandGroup(
+    projectFolder,
+    commands,
+    openProjectWindow,
+    deps
+  );
+  return awaitAntigravityCommandGroupAck(dispatched);
 }

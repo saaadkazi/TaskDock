@@ -18,9 +18,12 @@ import {
 } from '../../shared/validation';
 import { ConfigPersistenceError, type ConfigStore } from '../storage/configStore';
 import {
-  launchAntigravityCommandGroup,
-  type AntigravityCommandLauncherDeps
+  awaitAntigravityCommandGroupAck,
+  dispatchAntigravityCommandGroup,
+  type AntigravityCommandLauncherDeps,
+  type DispatchedAntigravityCommandGroup
 } from './antigravityCommandLauncher';
+import { type LaunchVoiceCoordinator } from '../voice/launchVoiceCoordinator';
 import { launchBrowserLinks, type ChromeLauncherDeps } from './chromeLauncher';
 import {
   launchAntigravityFolder,
@@ -34,11 +37,19 @@ import {
   type WordTemplateLauncherDeps
 } from './wordTemplateLauncher';
 
+export interface NonTerminalCompleteInfo {
+  workspaceId: string;
+  workspaceName: string;
+  nonTerminalFailedCount: number;
+}
+
 export interface WorkspaceOrchestratorDeps {
   localDeps?: LocalLauncherDeps;
   chromeDeps?: ChromeLauncherDeps;
   wordDeps?: WordTemplateLauncherDeps;
   antigravityCommandDeps?: AntigravityCommandLauncherDeps;
+  voiceCoordinator?: LaunchVoiceCoordinator;
+  onNonTerminalComplete?: (info: NonTerminalCompleteInfo) => void;
 }
 
 function formatErrorReason(err: unknown): string {
@@ -164,24 +175,48 @@ export async function launchWorkspace(
     }
   }
 
+  // Start optional local opening voice announcement immediately & non-blockingly
+  const voiceSession = deps.voiceCoordinator?.beginWorkspaceLaunch(
+    workspace,
+    config.voiceSettings
+  );
+
+  // Track non-terminal results separately so terminal pending/failures never drive voice failure line
+  let nonTerminalFailedCount = 0;
+  const recordNonTerminalResult = (result: ResourceLaunchResult) => {
+    if (result.resourceType !== 'antigravity_command' && result.status === 'error') {
+      nonTerminalFailedCount += 1;
+    }
+  };
+
   // 1. Launch standard local resources independently
   for (const resource of localResourcesWithoutCommands) {
     try {
       const result = await launchLocalResource(resource, deps.localDeps);
       resultById.set(resource.id, result);
+      recordNonTerminalResult(result);
     } catch (err) {
-      resultById.set(resource.id, {
+      const failure: ResourceLaunchResult = {
         resourceId: resource.id,
         resourceType: resource.type,
         displayName: resource.label?.trim() || resource.path,
         target: resource.path,
         status: 'error',
         message: `Unexpected error launching "${resource.label?.trim() || resource.path}": ${formatErrorReason(err)}`
-      });
+      };
+      resultById.set(resource.id, failure);
+      recordNonTerminalResult(failure);
     }
   }
 
-  // 2. Launch Antigravity project folders that have selected integrated-terminal commands
+  // 2. Dispatch Antigravity project folder opens + queue requests WITHOUT waiting on 45s terminal ack
+  const pendingTerminalGroups: Array<{
+    projectFolder: AntigravityFolderResource;
+    cmds: AntigravityCommandResource[];
+    depNote?: string;
+    dispatched: DispatchedAntigravityCommandGroup;
+  }> = [];
+
   for (const [folderId, cmds] of commandsByFolderId.entries()) {
     const projectFolder = antigravityFoldersById.get(folderId);
     if (!projectFolder) {
@@ -200,7 +235,7 @@ export async function launchWorkspace(
 
     const depNote = dependencyNoteByFolderId.get(folderId);
     try {
-      const { folderResult, commandResults } = await launchAntigravityCommandGroup(
+      const dispatched = await dispatchAntigravityCommandGroup(
         projectFolder,
         cmds,
         async () => {
@@ -209,14 +244,13 @@ export async function launchWorkspace(
         },
         deps.antigravityCommandDeps
       );
-      resultById.set(projectFolder.id, folderResult);
-      for (const cmdResult of commandResults) {
-        resultById.set(cmdResult.resourceId, cmdResult);
-      }
+      resultById.set(projectFolder.id, dispatched.folderResult);
+      recordNonTerminalResult(dispatched.folderResult);
+      pendingTerminalGroups.push({ projectFolder, cmds, depNote, dispatched });
     } catch (err) {
       const reason = formatErrorReason(err);
       if (!resultById.has(projectFolder.id)) {
-        resultById.set(projectFolder.id, {
+        const failure: ResourceLaunchResult = {
           resourceId: projectFolder.id,
           resourceType: 'antigravity_folder',
           displayName: projectFolder.label?.trim() || projectFolder.path,
@@ -224,7 +258,9 @@ export async function launchWorkspace(
           status: 'error',
           message: `Unexpected error launching Antigravity folder: ${reason}`,
           ...(depNote ? { dependencyNote: depNote } : {})
-        });
+        };
+        resultById.set(projectFolder.id, failure);
+        recordNonTerminalResult(failure);
       }
       for (const cmd of cmds) {
         resultById.set(cmd.id, {
@@ -239,46 +275,35 @@ export async function launchWorkspace(
     }
   }
 
-  // 3. Launch selected Chrome browser links grouped by configured profile (no silent Default fallback)
+  // 3. Launch selected Chrome browser links grouped by configured profile (not blocked by terminal ack)
   if (browserLinks.length > 0) {
     try {
       const linkResults = await launchBrowserLinks(browserLinks, config.accounts, deps.chromeDeps);
       for (const result of linkResults) {
         resultById.set(result.resourceId, result);
+        recordNonTerminalResult(result);
       }
     } catch (err) {
       const reason = formatErrorReason(err);
       for (const link of browserLinks) {
-        resultById.set(link.id, {
+        const failure: ResourceLaunchResult = {
           resourceId: link.id,
           resourceType: 'browser_link',
           displayName: link.label?.trim() || link.url,
           target: link.url,
           status: 'error',
           message: `Unexpected error launching "${link.label?.trim() || link.url}": ${reason}`
-        });
+        };
+        resultById.set(link.id, failure);
+        recordNonTerminalResult(failure);
       }
     }
   }
 
-  // Preserve deterministic workspace order, including any auto-opened Antigravity dependency folders
-  const includedIds = new Set<string>([
-    ...selectedResources.map((r) => r.id),
-    ...autoDependencyFolderIds
-  ]);
-  const orderedResults: ResourceLaunchResult[] = [];
-  for (const resource of workspace.resources) {
-    if (!includedIds.has(resource.id)) continue;
-    const res = resultById.get(resource.id);
-    if (res) {
-      orderedResults.push(res);
-    }
-  }
-
-  // 4. Optional Word template: only run when configured and included in this launch
+  // 4. Optional Word template: dispatch before awaiting terminal ack so Word never waits 45s
   let createdWordDocument: CreatedWordDocumentInfo | undefined;
+  let wordResult: ResourceLaunchResult | null = null;
   if (shouldLaunchWordTemplate && workspace.wordTemplate) {
-    let wordResult: ResourceLaunchResult | null = null;
     try {
       wordResult = await launchWordTemplate(workspace.wordTemplate, deps.wordDeps);
     } catch (err) {
@@ -297,7 +322,7 @@ export async function launchWorkspace(
     }
 
     if (wordResult) {
-      orderedResults.push(wordResult);
+      recordNonTerminalResult(wordResult);
       if (wordResult.createdFileName && wordResult.createdFilePath) {
         createdWordDocument = {
           fileName: wordResult.createdFileName,
@@ -306,6 +331,60 @@ export async function launchWorkspace(
         };
       }
     }
+  }
+
+  // All non-terminal launch actions are now dispatched -> signal Voice & callback BEFORE awaiting 45s terminal ack
+  try {
+    deps.onNonTerminalComplete?.({
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      nonTerminalFailedCount
+    });
+  } catch {
+    // Callback errors must never affect launching
+  }
+  voiceSession?.notifyNonTerminalComplete(nonTerminalFailedCount);
+
+  // 5. Independently await Antigravity companion terminal acknowledgements (preserving safety & results)
+  for (const group of pendingTerminalGroups) {
+    try {
+      const { folderResult, commandResults } = await awaitAntigravityCommandGroupAck(
+        group.dispatched
+      );
+      resultById.set(group.projectFolder.id, folderResult);
+      for (const cmdResult of commandResults) {
+        resultById.set(cmdResult.resourceId, cmdResult);
+      }
+    } catch (err) {
+      const reason = formatErrorReason(err);
+      for (const cmd of group.cmds) {
+        resultById.set(cmd.id, {
+          resourceId: cmd.id,
+          resourceType: 'antigravity_command',
+          displayName: cmd.label,
+          target: `${cmd.workingFolder} — ${cmd.command}`,
+          status: 'error',
+          message: `Unexpected error awaiting Antigravity command "${cmd.label}": ${reason}`
+        });
+      }
+    }
+  }
+
+  // Preserve deterministic workspace order, including any auto-opened Antigravity dependency folders
+  const includedIds = new Set<string>([
+    ...selectedResources.map((r) => r.id),
+    ...autoDependencyFolderIds
+  ]);
+  const orderedResults: ResourceLaunchResult[] = [];
+  for (const resource of workspace.resources) {
+    if (!includedIds.has(resource.id)) continue;
+    const res = resultById.get(resource.id);
+    if (res) {
+      orderedResults.push(res);
+    }
+  }
+  if (wordResult) {
+    orderedResults.push(wordResult);
   }
 
   const succeededCount = orderedResults.filter((item) => item.status === 'success').length;

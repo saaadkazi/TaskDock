@@ -12,6 +12,10 @@ import {
   type WorkspaceOrchestratorDeps
 } from '../launchers/workspaceOrchestrator';
 import type { ConfigStore } from '../storage/configStore';
+import {
+  createLaunchVoiceCoordinator,
+  type LaunchVoiceCoordinator
+} from '../voice/launchVoiceCoordinator';
 
 export function createLaunchHandlers(
   store: ConfigStore,
@@ -24,12 +28,16 @@ export function createLaunchHandlers(
   };
 }
 
-export function registerLaunchIpcHandlers(store: ConfigStore): void {
+export function registerLaunchIpcHandlers(
+  store: ConfigStore,
+  voiceCoordinator: LaunchVoiceCoordinator = createLaunchVoiceCoordinator()
+): void {
   const runner = createDefaultProcessRunner((targetPath) => shell.openPath(targetPath));
   const handlers = createLaunchHandlers(store, {
     localDeps: { runner },
     chromeDeps: { runner },
-    wordDeps: { runner }
+    wordDeps: { runner },
+    voiceCoordinator
   });
 
   ipcMain.handle(

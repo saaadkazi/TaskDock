@@ -89,6 +89,28 @@ export interface WordTemplateConfig {
   customOutputName?: string;
 }
 
+export interface UserVoiceSettings {
+  /** Per-Windows-user preferred spoken name (blank by default; never hard-coded). */
+  preferredName?: string;
+  /** Provider-qualified local voice ID discovered on this PC (never hard-coded). */
+  voiceId?: string;
+  /** Optional speech rate (-10..10, default 0). */
+  rate?: number;
+  /** Optional speech volume (0..100, default 100). */
+  volume?: number;
+}
+
+export interface WorkspaceVoiceSettings {
+  /** Whether local voice announcements are enabled for this workspace. */
+  enabled: boolean;
+  /** Optional custom opening line (supports {name} and {workspaceName}). */
+  openingLine?: string;
+  /** Optional custom ready line spoken after non-terminal launch dispatch + pause. */
+  readyLine?: string;
+  /** Optional custom failure line spoken when a non-terminal launch action fails. */
+  failureLine?: string;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -97,12 +119,16 @@ export interface Workspace {
   wordTemplate: WordTemplateConfig | null;
   /** Optional path to the Desktop .lnk shortcut explicitly created by TaskDock for this workspace. */
   desktopShortcutPath?: string;
+  /** Optional per-workspace local voice announcement configuration. */
+  voice?: WorkspaceVoiceSettings;
 }
 
 export interface TaskDockConfig {
   schemaVersion: typeof CONFIG_SCHEMA_VERSION;
   accounts: AccountProfile[];
   workspaces: Workspace[];
+  /** Optional per-Windows-user local voice announcement settings. */
+  voiceSettings?: UserVoiceSettings;
 }
 
 export interface AccountReference {

@@ -11,11 +11,13 @@ import { createDefaultProcessRunner } from './launchers/processSpawn';
 import { launchWorkspace } from './launchers/workspaceOrchestrator';
 import { parseWorkspaceLaunchArg } from './shortcuts/workspaceShortcut';
 import { ConfigStore } from './storage/configStore';
+import { createLaunchVoiceCoordinator } from './voice/launchVoiceCoordinator';
 
 const APP_USER_MODEL_ID = 'com.taskdock.desktop';
 
 let mainWindow: BrowserWindow | null = null;
 const configStore = new ConfigStore();
+const voiceCoordinator = createLaunchVoiceCoordinator();
 let pendingShortcutEvent: ShortcutLaunchEvent | null = null;
 const activeShortcutWorkspaceIds = new Set<string>();
 
@@ -47,7 +49,8 @@ async function triggerWorkspaceShortcutLaunch(workspaceId: string): Promise<void
       {
         localDeps: { runner },
         chromeDeps: { runner },
-        wordDeps: { runner }
+        wordDeps: { runner },
+        voiceCoordinator
       }
     );
 
@@ -181,8 +184,11 @@ if (!hasSingleInstanceLock) {
     Menu.setApplicationMenu(null);
     registerAccountIpcHandlers(configStore);
     registerWorkspaceIpcHandlers(configStore, () => mainWindow);
-    registerLaunchIpcHandlers(configStore);
+    registerLaunchIpcHandlers(configStore, voiceCoordinator);
     registerCompanionIpcHandlers();
+    app.on('before-quit', () => {
+      voiceCoordinator.cancelActive();
+    });
     ipcMain.handle(LAUNCH_IPC_CHANNELS.consumePendingShortcutLaunch, () => {
       const next = pendingShortcutEvent;
       pendingShortcutEvent = null;

@@ -7,19 +7,23 @@ import {
   type AccountProfile,
   type AccountProfileInput,
   type TaskDockConfig,
+  type UserVoiceSettings,
   type ValidationResult,
   type WordTemplateConfig,
   type Workspace,
   type WorkspaceResource,
-  type WorkspaceResourceInput
+  type WorkspaceResourceInput,
+  type WorkspaceVoiceSettings
 } from '../../shared/types';
 import {
   validateAccountDeletion,
   validateAccountInput,
   validateConfig,
   validateResourceInput,
+  validateUserVoiceSettings,
   validateWordTemplate,
-  validateWorkspaceName
+  validateWorkspaceName,
+  validateWorkspaceVoiceSettings
 } from '../../shared/validation';
 import { resolveDefaultConfigPath } from './configPath';
 
@@ -209,11 +213,15 @@ export class ConfigStore {
     }
 
     const config = this.load();
+    const hasPreferredName = Boolean(config.voiceSettings?.preferredName?.trim());
     const workspace: Workspace = {
       id: crypto.randomUUID(),
       name: nameCheck.value,
       resources: [],
-      wordTemplate: null
+      wordTemplate: null,
+      // Confirmed product rule: newly created workspaces enable Voice Announcements
+      // by default once the user's preferred spoken name is set.
+      ...(hasPreferredName ? { voice: { enabled: true } } : {})
     };
 
     this.save({
@@ -437,7 +445,8 @@ export class ConfigStore {
       name: target.name,
       resources: target.resources,
       wordTemplate: target.wordTemplate,
-      ...(trimmed ? { desktopShortcutPath: trimmed } : {})
+      ...(trimmed ? { desktopShortcutPath: trimmed } : {}),
+      ...(target.voice ? { voice: target.voice } : {})
     };
 
     const nextWorkspaces = [...config.workspaces];
@@ -449,5 +458,61 @@ export class ConfigStore {
     });
 
     return { ok: true, value: updated };
+  }
+
+  public setVoiceSettings(
+    settings: UserVoiceSettings | null
+  ): ValidationResult<UserVoiceSettings | undefined> {
+    const validated = validateUserVoiceSettings(settings);
+    if (!validated.ok) {
+      return validated;
+    }
+
+    const config = this.load();
+    const nextConfig: TaskDockConfig = {
+      schemaVersion: config.schemaVersion,
+      accounts: config.accounts,
+      workspaces: config.workspaces,
+      ...(validated.value ? { voiceSettings: validated.value } : {})
+    };
+
+    this.save(nextConfig);
+    return { ok: true, value: validated.value };
+  }
+
+  public setWorkspaceVoice(
+    workspaceId: string,
+    voice: WorkspaceVoiceSettings | null
+  ): ValidationResult<WorkspaceVoiceSettings | undefined> {
+    const config = this.load();
+    const wsIndex = config.workspaces.findIndex((ws) => ws.id === workspaceId);
+    if (wsIndex === -1) {
+      return { ok: false, error: `Workspace "${workspaceId}" was not found.` };
+    }
+
+    const target = config.workspaces[wsIndex];
+    const validated = validateWorkspaceVoiceSettings(voice, target.name);
+    if (!validated.ok) {
+      return validated;
+    }
+
+    const updated: Workspace = {
+      id: target.id,
+      name: target.name,
+      resources: target.resources,
+      wordTemplate: target.wordTemplate,
+      ...(target.desktopShortcutPath ? { desktopShortcutPath: target.desktopShortcutPath } : {}),
+      ...(validated.value ? { voice: validated.value } : {})
+    };
+
+    const nextWorkspaces = [...config.workspaces];
+    nextWorkspaces[wsIndex] = updated;
+
+    this.save({
+      ...config,
+      workspaces: nextWorkspaces
+    });
+
+    return { ok: true, value: validated.value };
   }
 }

@@ -9,12 +9,20 @@ import {
   type BrowserLinkResource,
   type DesktopAppResource,
   type TaskDockConfig,
+  type UserVoiceSettings,
   type ValidationResult,
   type WordTemplateConfig,
   type Workspace,
   type WorkspaceResource,
-  type WorkspaceResourceInput
+  type WorkspaceResourceInput,
+  type WorkspaceVoiceSettings
 } from './types';
+import {
+  DEFAULT_VOICE_RATE,
+  DEFAULT_VOICE_VOLUME,
+  MAX_VOICE_LINE_LENGTH,
+  MAX_VOICE_NAME_LENGTH
+} from './voice';
 
 // eslint-disable-next-line no-control-regex
 const INVALID_WINDOWS_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/;
@@ -516,6 +524,144 @@ export function validateAccountDeletion(
   return { ok: true };
 }
 
+export function validateUserVoiceSettings(
+  raw: UserVoiceSettings | null | undefined
+): ValidationResult<UserVoiceSettings | undefined> {
+  if (raw === null || raw === undefined) {
+    return { ok: true, value: undefined };
+  }
+
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Voice settings must be an object.' };
+  }
+
+  const credentialCheck = assertNoCredentialFields(raw, 'voiceSettings');
+  if (!credentialCheck.ok) {
+    return credentialCheck;
+  }
+
+  const candidate = raw as Record<string, unknown>;
+  const result: UserVoiceSettings = {};
+
+  if (candidate.preferredName !== undefined && candidate.preferredName !== null) {
+    if (typeof candidate.preferredName !== 'string') {
+      return { ok: false, error: 'Preferred spoken name must be a string.' };
+    }
+    const trimmed = candidate.preferredName.trim();
+    if (trimmed.length > MAX_VOICE_NAME_LENGTH) {
+      return {
+        ok: false,
+        error: `Preferred spoken name must be ${MAX_VOICE_NAME_LENGTH} characters or fewer.`
+      };
+    }
+    if (trimmed.length > 0) {
+      result.preferredName = trimmed;
+    }
+  }
+
+  if (candidate.voiceId !== undefined && candidate.voiceId !== null) {
+    if (typeof candidate.voiceId !== 'string') {
+      return { ok: false, error: 'Selected voice ID must be a string.' };
+    }
+    const trimmed = candidate.voiceId.trim();
+    if (trimmed.length > MAX_VOICE_NAME_LENGTH * 3) {
+      return { ok: false, error: 'Selected voice ID is unexpectedly long.' };
+    }
+    if (trimmed.length > 0) {
+      result.voiceId = trimmed;
+    }
+  }
+
+  if (candidate.rate !== undefined && candidate.rate !== null) {
+    if (
+      typeof candidate.rate !== 'number' ||
+      !Number.isFinite(candidate.rate) ||
+      candidate.rate < -10 ||
+      candidate.rate > 10
+    ) {
+      return { ok: false, error: 'Voice rate must be a number between -10 and 10.' };
+    }
+    result.rate = Math.round(candidate.rate);
+  } else if (candidate.rate === undefined) {
+    // Keep rate optional on disk when omitted
+  } else {
+    result.rate = DEFAULT_VOICE_RATE;
+  }
+
+  if (candidate.volume !== undefined && candidate.volume !== null) {
+    if (
+      typeof candidate.volume !== 'number' ||
+      !Number.isFinite(candidate.volume) ||
+      candidate.volume < 0 ||
+      candidate.volume > 100
+    ) {
+      return { ok: false, error: 'Voice volume must be a number between 0 and 100.' };
+    }
+    result.volume = Math.round(candidate.volume);
+  } else if (candidate.volume === undefined) {
+    // Keep volume optional on disk when omitted
+  } else {
+    result.volume = DEFAULT_VOICE_VOLUME;
+  }
+
+  return { ok: true, value: result };
+}
+
+export function validateWorkspaceVoiceSettings(
+  raw: WorkspaceVoiceSettings | null | undefined,
+  workspaceLabel = 'workspace'
+): ValidationResult<WorkspaceVoiceSettings | undefined> {
+  if (raw === null || raw === undefined) {
+    return { ok: true, value: undefined };
+  }
+
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: `Voice settings for "${workspaceLabel}" must be an object.` };
+  }
+
+  const credentialCheck = assertNoCredentialFields(raw, 'workspace.voice');
+  if (!credentialCheck.ok) {
+    return credentialCheck;
+  }
+
+  const candidate = raw as unknown as Record<string, unknown>;
+  if (typeof candidate.enabled !== 'boolean') {
+    return {
+      ok: false,
+      error: `Voice "enabled" setting for "${workspaceLabel}" must be a boolean.`
+    };
+  }
+
+  const normalized: WorkspaceVoiceSettings = {
+    enabled: candidate.enabled
+  };
+
+  for (const field of ['openingLine', 'readyLine', 'failureLine'] as const) {
+    const rawVal = candidate[field];
+    if (rawVal === undefined || rawVal === null) {
+      continue;
+    }
+    if (typeof rawVal !== 'string') {
+      return {
+        ok: false,
+        error: `Voice "${field}" for "${workspaceLabel}" must be a string.`
+      };
+    }
+    const trimmed = rawVal.trim();
+    if (trimmed.length > MAX_VOICE_LINE_LENGTH) {
+      return {
+        ok: false,
+        error: `Voice "${field}" for "${workspaceLabel}" must be ${MAX_VOICE_LINE_LENGTH} characters or fewer.`
+      };
+    }
+    if (trimmed.length > 0) {
+      normalized[field] = trimmed;
+    }
+  }
+
+  return { ok: true, value: normalized };
+}
+
 export function validateConfig(raw: unknown): ValidationResult<TaskDockConfig> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: 'Configuration must be a JSON object.' };
@@ -687,14 +833,30 @@ export function validateConfig(raw: unknown): ValidationResult<TaskDockConfig> {
       desktopShortcutPath = ws.desktopShortcutPath.trim();
     }
 
+    const voiceCheck = validateWorkspaceVoiceSettings(
+      ws.voice as WorkspaceVoiceSettings | null | undefined,
+      nameCheck.value
+    );
+    if (!voiceCheck.ok) {
+      return voiceCheck;
+    }
+
     workspaceIds.add(ws.id);
     validatedWorkspaces.push({
       id: ws.id,
       name: nameCheck.value,
       resources: validatedResources,
       wordTemplate: wordTemplateCheck.value,
-      ...(desktopShortcutPath ? { desktopShortcutPath } : {})
+      ...(desktopShortcutPath ? { desktopShortcutPath } : {}),
+      ...(voiceCheck.value ? { voice: voiceCheck.value } : {})
     });
+  }
+
+  const userVoiceCheck = validateUserVoiceSettings(
+    candidate.voiceSettings as UserVoiceSettings | null | undefined
+  );
+  if (!userVoiceCheck.ok) {
+    return userVoiceCheck;
   }
 
   return {
@@ -702,7 +864,8 @@ export function validateConfig(raw: unknown): ValidationResult<TaskDockConfig> {
     value: {
       schemaVersion: CONFIG_SCHEMA_VERSION,
       accounts: validatedAccounts,
-      workspaces: validatedWorkspaces
+      workspaces: validatedWorkspaces,
+      ...(userVoiceCheck.value ? { voiceSettings: userVoiceCheck.value } : {})
     }
   };
 }
