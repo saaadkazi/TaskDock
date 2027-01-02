@@ -12,9 +12,9 @@ import {
   type AntigravityCompanionDeps
 } from './antigravityCompanion';
 
-const DEFAULT_REQUEST_TTL_MS = 120_000;
-const DEFAULT_ACK_TIMEOUT_MS = 12_000;
-const DEFAULT_POLL_INTERVAL_MS = 150;
+export const DEFAULT_REQUEST_TTL_MS = 120_000;
+export const DEFAULT_ACK_TIMEOUT_MS = 45_000;
+export const DEFAULT_POLL_INTERVAL_MS = 150;
 
 export interface CompanionTerminalRequestPayload {
   requestId: string;
@@ -49,6 +49,7 @@ export interface AntigravityCommandLauncherDeps {
   getRequestsDir?: () => string;
   statPath?: (targetPath: string) => fs.Stats | null;
   ackTimeoutMs?: number;
+  requestTtlMs?: number;
   pollIntervalMs?: number;
   sleep?: (ms: number) => Promise<void>;
   baseEnv?: NodeJS.ProcessEnv;
@@ -66,37 +67,228 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function normalizeWinPath(targetPath: string): string {
+  return path.resolve(targetPath).replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function writeJsonAtomic(filePath: string, payload: unknown): string {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomUUID()}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, filePath);
+  return filePath;
+}
+
 function writeRequestAtomic(
   requestsDir: string,
   payload: CompanionTerminalRequestPayload
 ): string {
-  fs.mkdirSync(requestsDir, { recursive: true });
   const finalPath = path.join(requestsDir, `request-${payload.requestId}.json`);
-  const tmpPath = `${finalPath}.tmp.${process.pid}.${crypto.randomUUID()}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, finalPath);
-  return finalPath;
+  return writeJsonAtomic(finalPath, payload);
 }
 
-function readAckIfPresent(ackPath: string): CompanionTerminalAckPayload | null {
-  if (!fs.existsSync(ackPath)) {
+function writeCancelMarkerAtomic(requestsDir: string, requestId: string, reason: string): void {
+  const cancelPath = path.join(requestsDir, `cancel-${requestId}.json`);
+  writeJsonAtomic(cancelPath, {
+    requestId,
+    reason,
+    cancelledAt: Date.now()
+  });
+}
+
+function readJsonSafe<T>(filePath: string): T | null {
+  if (!fs.existsSync(filePath)) {
     return null;
   }
   try {
-    const raw = fs.readFileSync(ackPath, 'utf-8');
-    return JSON.parse(raw) as CompanionTerminalAckPayload;
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8')) as T;
   } catch {
     return null;
+  }
+}
+
+function readAckIfPresent(ackPath: string): CompanionTerminalAckPayload | null {
+  return readJsonSafe<CompanionTerminalAckPayload>(ackPath);
+}
+
+function tryRemoveFile(filePath: string): 'removed' | 'not_found' | 'failed' {
+  try {
+    fs.unlinkSync(filePath);
+    return 'removed';
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') {
+      return 'not_found';
+    }
+    return 'failed';
   }
 }
 
 function cleanupFileBestEffort(filePath: string): void {
+  tryRemoveFile(filePath);
+}
+
+function hasActiveClaimForRequestId(requestsDir: string, requestId: string): boolean {
+  if (!fs.existsSync(requestsDir)) {
+    return false;
+  }
+  const suffix = `request-${requestId}.json`.toLowerCase();
   try {
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
+    return fs
+      .readdirSync(requestsDir)
+      .some((file) => file.toLowerCase().startsWith('claimed-') && file.toLowerCase().endsWith(suffix));
   } catch {
-    // Best-effort cleanup
+    return false;
+  }
+}
+
+/**
+ * Deduplicates any earlier pending handoff files for the same project folder:
+ * - Expired request/claimed files are removed safely so they can never execute later.
+ * - An active (non-expired) claimed request blocks queuing a duplicate launch.
+ * - Unclaimed pending requests are explicitly cancelled and removed before queuing the new one.
+ */
+function prepareFolderRequestQueue(
+  requestsDir: string,
+  targetProjectFolder: string,
+  now: number
+): { blockedByActiveClaim: boolean } {
+  if (!fs.existsSync(requestsDir)) {
+    return { blockedByActiveClaim: false };
+  }
+
+  const targetNorm = normalizeWinPath(targetProjectFolder);
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(requestsDir);
+  } catch {
+    return { blockedByActiveClaim: false };
+  }
+
+  // First check actively claimed files for this folder
+  for (const file of entries) {
+    if (!/^claimed-.*request-.*\.json$/i.test(file)) {
+      continue;
+    }
+    const filePath = path.join(requestsDir, file);
+    const parsed = readJsonSafe<Partial<CompanionTerminalRequestPayload>>(filePath);
+    if (!parsed || typeof parsed.targetProjectFolder !== 'string') {
+      continue;
+    }
+    if (typeof parsed.expiresAt === 'number' && now > parsed.expiresAt) {
+      cleanupFileBestEffort(filePath);
+      continue;
+    }
+    if (normalizeWinPath(parsed.targetProjectFolder) === targetNorm) {
+      return { blockedByActiveClaim: true };
+    }
+  }
+
+  // Next expire or cancel+remove any unclaimed pending requests for this folder
+  for (const file of entries) {
+    if (!/^request-.*\.json$/i.test(file)) {
+      continue;
+    }
+    const filePath = path.join(requestsDir, file);
+    const parsed = readJsonSafe<Partial<CompanionTerminalRequestPayload>>(filePath);
+    if (!parsed || typeof parsed.targetProjectFolder !== 'string') {
+      continue;
+    }
+    if (typeof parsed.expiresAt === 'number' && now > parsed.expiresAt) {
+      cleanupFileBestEffort(filePath);
+      continue;
+    }
+    if (normalizeWinPath(parsed.targetProjectFolder) !== targetNorm) {
+      continue;
+    }
+
+    if (typeof parsed.requestId === 'string' && parsed.requestId.length > 0) {
+      try {
+        writeCancelMarkerAtomic(requestsDir, parsed.requestId, 'superseded_by_retry');
+      } catch {
+        // Proceed to best-effort unlink below
+      }
+    }
+
+    const removal = tryRemoveFile(filePath);
+    if (
+      removal === 'not_found' &&
+      typeof parsed.requestId === 'string' &&
+      hasActiveClaimForRequestId(requestsDir, parsed.requestId)
+    ) {
+      return { blockedByActiveClaim: true };
+    }
+    if (typeof parsed.requestId === 'string' && parsed.requestId.length > 0) {
+      cleanupFileBestEffort(path.join(requestsDir, `ack-${parsed.requestId}.json`));
+    }
+  }
+
+  return { blockedByActiveClaim: false };
+}
+
+function buildSentMessage(cmd: AntigravityCommandResource): string {
+  return `Sent "${cmd.command}" to Antigravity integrated terminal "${cmd.label}" (${cmd.workingFolder}). TaskDock confirms the command was sent, not its output, completion, or exit code.`;
+}
+
+function applyAckResults(
+  ack: CompanionTerminalAckPayload,
+  validCommands: readonly AntigravityCommandResource[],
+  resultByCommandId: Map<string, ResourceLaunchResult>
+): void {
+  if (ack.status === 'error') {
+    for (const cmd of validCommands) {
+      resultByCommandId.set(cmd.id, {
+        resourceId: cmd.id,
+        resourceType: 'antigravity_command',
+        displayName: cmd.label,
+        target: `${cmd.workingFolder} — ${cmd.command}`,
+        status: 'error',
+        message: `Antigravity companion extension failed to send "${cmd.label}": ${ack.error ?? 'Unknown error.'}`
+      });
+    }
+    return;
+  }
+
+  const perCmdAck = new Map((ack.commandResults ?? []).map((entry) => [entry.id, entry]));
+  for (const cmd of validCommands) {
+    const entry = perCmdAck.get(cmd.id);
+    if (!entry) {
+      resultByCommandId.set(cmd.id, {
+        resourceId: cmd.id,
+        resourceType: 'antigravity_command',
+        displayName: cmd.label,
+        target: `${cmd.workingFolder} — ${cmd.command}`,
+        status: 'error',
+        message: `Antigravity companion extension acknowledged the request, but omitted a result for "${cmd.label}". Check the Antigravity integrated terminal before retrying.`
+      });
+    } else if (entry.status === 'error') {
+      resultByCommandId.set(cmd.id, {
+        resourceId: cmd.id,
+        resourceType: 'antigravity_command',
+        displayName: cmd.label,
+        target: `${cmd.workingFolder} — ${cmd.command}`,
+        status: 'error',
+        message: `Failed to start Antigravity terminal "${cmd.label}": ${entry.error ?? 'Unknown error.'}`
+      });
+    } else if (entry.status !== 'ok') {
+      resultByCommandId.set(cmd.id, {
+        resourceId: cmd.id,
+        resourceType: 'antigravity_command',
+        displayName: cmd.label,
+        target: `${cmd.workingFolder} — ${cmd.command}`,
+        status: 'error',
+        message: `Unexpected acknowledgement status "${String(entry.status)}" for "${cmd.label}". Check the Antigravity integrated terminal before retrying.`
+      });
+    } else {
+      resultByCommandId.set(cmd.id, {
+        resourceId: cmd.id,
+        resourceType: 'antigravity_command',
+        displayName: cmd.label,
+        target: `${cmd.workingFolder} — ${cmd.command}`,
+        status: 'success',
+        message: buildSentMessage(cmd)
+      });
+    }
   }
 }
 
@@ -108,7 +300,8 @@ function cleanupFileBestEffort(filePath: string): void {
  * Strictly enforces approved scope boundaries:
  * - Never falls back to external PowerShell, Command Prompt, or Windows Terminal.
  * - Never writes any files into user project folders.
- * - Respects Antigravity Workspace Trust and reports pending trust clearly without bypassing it.
+ * - Respects Antigravity Workspace Trust and reports pending trust without bypassing it.
+ * - Prevents duplicate execution on retries and reports unconfirmed late claims truthfully.
  */
 export async function launchAntigravityCommandGroup(
   projectFolder: AntigravityFolderResource,
@@ -122,6 +315,7 @@ export async function launchAntigravityCommandGroup(
   const statPath = deps.statPath ?? defaultStatPath;
   const requestsDir = (deps.getRequestsDir ?? (() => resolveTerminalRequestsDir(deps.baseEnv)))();
   const ackTimeoutMs = deps.ackTimeoutMs ?? DEFAULT_ACK_TIMEOUT_MS;
+  const requestTtlMs = deps.requestTtlMs ?? DEFAULT_REQUEST_TTL_MS;
   const pollIntervalMs = deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const sleep = deps.sleep ?? defaultSleep;
 
@@ -209,12 +403,41 @@ export async function launchAntigravityCommandGroup(
     };
   }
 
-  // 3. Queue local handoff request under %LOCALAPPDATA%\TaskDock\terminal-requests\ BEFORE opening window
-  const requestId = crypto.randomUUID();
+  // 3. Deduplicate any earlier pending/expired requests for this folder before queueing
   const now = Date.now();
+  const targetProjectFolder = projectFolder.path.trim();
+  const queueState = prepareFolderRequestQueue(requestsDir, targetProjectFolder, now);
+  if (queueState.blockedByActiveClaim) {
+    const folderName = projectFolder.label?.trim() || targetProjectFolder;
+    const folderResult: ResourceLaunchResult = {
+      resourceId: projectFolder.id,
+      resourceType: 'antigravity_folder',
+      displayName: folderName,
+      target: targetProjectFolder,
+      status: 'pending',
+      message: `An earlier terminal-command request for "${folderName}" is already claimed by Antigravity IDE. Check the Antigravity window before retrying.`
+    };
+    for (const cmd of validCommands) {
+      resultByCommandId.set(cmd.id, {
+        resourceId: cmd.id,
+        resourceType: 'antigravity_command',
+        displayName: cmd.label,
+        target: `${cmd.workingFolder} — ${cmd.command}`,
+        status: 'pending',
+        message: `An earlier request for this project folder is already claimed and being dispatched by Antigravity IDE. Check the Antigravity integrated terminal before retrying "${cmd.label}" to avoid duplicate terminals.`
+      });
+    }
+    return {
+      folderResult,
+      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
+    };
+  }
+
+  // 4. Queue local handoff request under %LOCALAPPDATA%\TaskDock\terminal-requests\ BEFORE opening window
+  const requestId = crypto.randomUUID();
   const payload: CompanionTerminalRequestPayload = {
     requestId,
-    targetProjectFolder: projectFolder.path.trim(),
+    targetProjectFolder,
     commands: validCommands.map((cmd) => ({
       id: cmd.id,
       name: cmd.label,
@@ -222,7 +445,7 @@ export async function launchAntigravityCommandGroup(
       command: cmd.command.trim()
     })),
     createdAt: now,
-    expiresAt: now + DEFAULT_REQUEST_TTL_MS
+    expiresAt: now + requestTtlMs
   };
 
   let requestPath: string;
@@ -247,9 +470,14 @@ export async function launchAntigravityCommandGroup(
     };
   }
 
-  // 4. Open the associated Antigravity IDE project folder in a new window
+  // 5. Open the associated Antigravity IDE project folder in a new window
   const folderResult = await openProjectWindow();
   if (folderResult.status === 'error') {
+    try {
+      writeCancelMarkerAtomic(requestsDir, requestId, 'folder_open_failed');
+    } catch {
+      // Best-effort cancellation marker
+    }
     cleanupFileBestEffort(requestPath);
     for (const cmd of validCommands) {
       resultByCommandId.set(cmd.id, {
@@ -267,7 +495,7 @@ export async function launchAntigravityCommandGroup(
     };
   }
 
-  // 5. Wait for companion extension acknowledgement (respecting Workspace Trust)
+  // 6. Wait for companion extension acknowledgement (respecting Workspace Trust)
   const ackPath = path.join(requestsDir, `ack-${requestId}.json`);
   const deadline = Date.now() + ackTimeoutMs;
   let ack: CompanionTerminalAckPayload | null = null;
@@ -281,25 +509,53 @@ export async function launchAntigravityCommandGroup(
   }
 
   if (!ack) {
-    cleanupFileBestEffort(requestPath);
-    for (const cmd of validCommands) {
-      resultByCommandId.set(cmd.id, {
-        resourceId: cmd.id,
-        resourceType: 'antigravity_command',
-        displayName: cmd.label,
-        target: `${cmd.workingFolder} — ${cmd.command}`,
-        status: 'error',
-        message: `Antigravity IDE did not acknowledge terminal command "${cmd.label}" within ${Math.round(ackTimeoutMs / 1000)}s. Confirm Workspace Trust is granted in Antigravity IDE (or reload Antigravity IDE after installing the companion extension); TaskDock will not fall back to external terminals.`
-      });
+    // Write cancellation marker first so an unclaimed request cannot execute after timeout
+    try {
+      writeCancelMarkerAtomic(requestsDir, requestId, 'ack_timeout');
+    } catch {
+      // Proceed to unlink attempt below
     }
-    return {
-      folderResult,
-      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
-    };
+
+    // Check one final time in case a late acknowledgement arrived just after the deadline
+    const lateAck = readAckIfPresent(ackPath);
+    if (lateAck) {
+      ack = lateAck;
+    } else {
+      const removal = tryRemoveFile(requestPath);
+      const mayAlreadyBeClaimed =
+        removal !== 'removed' || hasActiveClaimForRequestId(requestsDir, requestId);
+      const timeoutSeconds = Math.max(1, Math.round(ackTimeoutMs / 1000));
+
+      for (const cmd of validCommands) {
+        if (mayAlreadyBeClaimed) {
+          resultByCommandId.set(cmd.id, {
+            resourceId: cmd.id,
+            resourceType: 'antigravity_command',
+            displayName: cmd.label,
+            target: `${cmd.workingFolder} — ${cmd.command}`,
+            status: 'pending',
+            message: `Outcome unconfirmed: Antigravity IDE did not finish acknowledging "${cmd.label}" within ${timeoutSeconds}s, and the request may already be claimed or dispatched. Check the Antigravity integrated terminal before retrying to avoid duplicate terminals. TaskDock does not monitor command output, completion, or exit code.`
+          });
+        } else {
+          resultByCommandId.set(cmd.id, {
+            resourceId: cmd.id,
+            resourceType: 'antigravity_command',
+            displayName: cmd.label,
+            target: `${cmd.workingFolder} — ${cmd.command}`,
+            status: 'error',
+            message: `Antigravity IDE did not acknowledge "${cmd.label}" within ${timeoutSeconds}s, so the pending request was cancelled before execution. Confirm Workspace Trust is granted (or reload Antigravity IDE after installing the companion extension) before retrying. TaskDock will not fall back to external terminals.`
+          });
+        }
+      }
+      return {
+        folderResult,
+        commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
+      };
+    }
   }
 
   if (ack.status === 'awaiting_workspace_trust') {
-    // Keep requestPath alive (until TTL) so granting Workspace Trust in Antigravity IDE runs it cleanly!
+    // Keep requestPath alive (until TTL or retry) so granting Workspace Trust runs it cleanly
     cleanupFileBestEffort(ackPath);
     for (const cmd of validCommands) {
       resultByCommandId.set(cmd.id, {
@@ -307,8 +563,8 @@ export async function launchAntigravityCommandGroup(
         resourceType: 'antigravity_command',
         displayName: cmd.label,
         target: `${cmd.workingFolder} — ${cmd.command}`,
-        status: 'error',
-        message: `Antigravity Workspace Trust is pending for "${projectFolder.path}". Trust the folder in Antigravity IDE to run "${cmd.label}"; TaskDock never bypasses Workspace Trust.`
+        status: 'pending',
+        message: `Waiting for Antigravity Workspace Trust for "${projectFolder.path}". Trust that folder in Antigravity IDE to send "${cmd.label}" automatically. TaskDock never bypasses Workspace Trust, and this request stays pending until trusted, superseded, or expired.`
       });
     }
     return {
@@ -319,47 +575,7 @@ export async function launchAntigravityCommandGroup(
 
   // Final ack received -> clean up ack file
   cleanupFileBestEffort(ackPath);
-
-  if (ack.status === 'error') {
-    for (const cmd of validCommands) {
-      resultByCommandId.set(cmd.id, {
-        resourceId: cmd.id,
-        resourceType: 'antigravity_command',
-        displayName: cmd.label,
-        target: `${cmd.workingFolder} — ${cmd.command}`,
-        status: 'error',
-        message: `Antigravity companion extension failed to run "${cmd.label}": ${ack.error ?? 'Unknown error.'}`
-      });
-    }
-    return {
-      folderResult,
-      commandResults: commands.map((cmd) => resultByCommandId.get(cmd.id)!)
-    };
-  }
-
-  const perCmdAck = new Map((ack.commandResults ?? []).map((entry) => [entry.id, entry]));
-  for (const cmd of validCommands) {
-    const entry = perCmdAck.get(cmd.id);
-    if (entry && entry.status === 'error') {
-      resultByCommandId.set(cmd.id, {
-        resourceId: cmd.id,
-        resourceType: 'antigravity_command',
-        displayName: cmd.label,
-        target: `${cmd.workingFolder} — ${cmd.command}`,
-        status: 'error',
-        message: `Failed to start Antigravity terminal "${cmd.label}": ${entry.error ?? 'Unknown error.'}`
-      });
-    } else {
-      resultByCommandId.set(cmd.id, {
-        resourceId: cmd.id,
-        resourceType: 'antigravity_command',
-        displayName: cmd.label,
-        target: `${cmd.workingFolder} — ${cmd.command}`,
-        status: 'success',
-        message: `Started "${cmd.command}" in Antigravity integrated terminal "${cmd.label}" (${cmd.workingFolder}).`
-      });
-    }
-  }
+  applyAckResults(ack, validCommands, resultByCommandId);
 
   return {
     folderResult,

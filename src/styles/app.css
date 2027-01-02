@@ -852,6 +852,12 @@ body,
   color: var(--status-success-text);
 }
 
+.status-pill-pending {
+  background-color: var(--accent-tint);
+  border-color: var(--border-strong);
+  color: var(--accent-primary);
+}
+
 .status-pill-notice {
   background-color: var(--status-notice-bg);
   border-color: var(--status-notice-border);
@@ -1452,9 +1458,22 @@ body,
   background-color: var(--status-success-bg);
 }
 
+.launch-result-row-pending {
+  border-color: var(--border-strong);
+  background-color: var(--accent-tint);
+}
+
 .launch-result-row-notice {
   border-color: var(--status-notice-border);
   background-color: var(--status-notice-bg);
+}
+
+.launch-waiting-banner {
+  padding: 12px 15px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
 }
 
 .launch-result-main {

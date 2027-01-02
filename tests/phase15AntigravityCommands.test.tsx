@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import Module from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { render, screen, within } from '@testing-library/react';
@@ -11,6 +12,10 @@ import {
   createWorkspaceHandlers,
   type WorkspaceDialogPickers
 } from '../electron/ipc/workspacesIpc';
+import {
+  DEFAULT_ACK_TIMEOUT_MS,
+  launchAntigravityCommandGroup
+} from '../electron/launchers/antigravityCommandLauncher';
 import {
   COMPANION_EXTENSION_ID,
   installCompanionExtension,
@@ -382,7 +387,7 @@ describe('Phase 15 — Antigravity Integrated-Terminal Commands & Companion Exte
       spawned.some((s) => /powershell|pwsh|cmd\.exe|wt\.exe/i.test(s.command))
     ).toBe(false);
 
-    // 2. Companion installed, but folder is untrusted -> reports pending Workspace Trust clearly and preserves request file
+    // 2. Companion installed, but folder is untrusted -> reports pending Workspace Trust (not hard failure) and preserves request file
     const trustPendingRes = await launchWorkspace(
       { workspaceId: ws.value.id, mode: 'all' },
       fixture.store,
@@ -407,16 +412,343 @@ describe('Phase 15 — Antigravity Integrated-Terminal Commands & Companion Exte
 
     expect(trustPendingRes.ok).toBe(true);
     if (!trustPendingRes.ok) return;
+    expect(trustPendingRes.value.failedCount).toBe(0);
+    expect(trustPendingRes.value.pendingCount).toBe(1);
     const trustItem = trustPendingRes.value.results.find(
       (r) => r.resourceType === 'antigravity_command'
     );
-    expect(trustItem?.status).toBe('error');
-    expect(trustItem?.message).toMatch(/Workspace Trust is pending/i);
+    expect(trustItem?.status).toBe('pending');
+    expect(trustItem?.message).toMatch(/Waiting for Antigravity Workspace Trust/i);
+    expect(trustItem?.message).toMatch(/Trust that folder in Antigravity IDE/i);
     expect(trustItem?.message).toMatch(/never bypasses Workspace Trust/i);
     // Request remains queued until the user grants Workspace Trust (or TTL expires)
     expect(
       fs.readdirSync(fixture.requestsDir).some((f) => /^request-.*\.json$/i.test(f))
     ).toBe(true);
+  });
+
+  it('handles 45s default timeout, delayed cold-start ack, late claim/ack truthfulness, deduplication, expired/cancelled requests, missing per-command ack, and precise wording', async () => {
+    expect(DEFAULT_ACK_TIMEOUT_MS).toBe(45_000);
+
+    const fixture = createPhase15Fixture();
+    const folder = {
+      id: 'folder-1',
+      type: 'antigravity_folder' as const,
+      path: fixture.projectDir,
+      label: 'Project'
+    };
+    const cmdA = {
+      id: 'cmd-a',
+      type: 'antigravity_command' as const,
+      label: 'Backend',
+      antigravityFolderId: folder.id,
+      workingFolder: fixture.backendDir,
+      command: 'npm run dev'
+    };
+    const cmdB = {
+      id: 'cmd-b',
+      type: 'antigravity_command' as const,
+      label: 'Frontend',
+      antigravityFolderId: folder.id,
+      workingFolder: fixture.frontendDir,
+      command: 'npm run dev'
+    };
+    const companionDeps: AntigravityCompanionDeps = {
+      locateAntigravity: () => fixture.fakeAgy,
+      resolveVsixPath: () => fixture.fakeVsix,
+      execAntigravityCli: async () => ({
+        exitCode: 0,
+        stdout: `${COMPANION_EXTENSION_ID}\n`,
+        stderr: ''
+      })
+    };
+    const openOk = async () => ({
+      resourceId: folder.id,
+      resourceType: 'antigravity_folder' as const,
+      displayName: 'Project',
+      target: fixture.projectDir,
+      status: 'success' as const,
+      message: 'Opened in Antigravity IDE.'
+    });
+
+    // 1. Delayed cold-start acknowledgement (arrives after multiple poll ticks) + precise "sent" wording
+    const delayedRes = await launchAntigravityCommandGroup(
+      folder,
+      [cmdA],
+      async () => {
+        setTimeout(() => writeSimulatedExtensionAck(fixture.requestsDir, 'ok'), 120);
+        return openOk();
+      },
+      {
+        companionDeps,
+        getRequestsDir: () => fixture.requestsDir,
+        ackTimeoutMs: 1000,
+        pollIntervalMs: 15
+      }
+    );
+    expect(delayedRes.commandResults[0].status).toBe('success');
+    expect(delayedRes.commandResults[0].message).toMatch(/^Sent "npm run dev"/);
+    expect(delayedRes.commandResults[0].message).toMatch(/not its output, completion, or exit code/i);
+
+    // 2. Late claim before timeout -> returns truthful 'pending' (NOT definite failure)
+    const claimedTimeoutRes = await launchAntigravityCommandGroup(
+      folder,
+      [cmdA],
+      async () => {
+        const reqFile = fs.readdirSync(fixture.requestsDir).find((f) => /^request-.*\.json$/i.test(f))!;
+        fs.renameSync(
+          path.join(fixture.requestsDir, reqFile),
+          path.join(fixture.requestsDir, `claimed-9999-${reqFile}`)
+        );
+        return openOk();
+      },
+      {
+        companionDeps,
+        getRequestsDir: () => fixture.requestsDir,
+        ackTimeoutMs: 40,
+        pollIntervalMs: 10
+      }
+    );
+    expect(claimedTimeoutRes.commandResults[0].status).toBe('pending');
+    expect(claimedTimeoutRes.commandResults[0].message).toMatch(/Outcome unconfirmed/i);
+    expect(claimedTimeoutRes.commandResults[0].message).toMatch(/check the Antigravity integrated terminal before retrying/i);
+
+    // 3. Retry while active non-expired claimed file exists -> blocked with 'pending' (no duplicate request written)
+    const beforeFiles = fs.readdirSync(fixture.requestsDir);
+    const blockedRetryRes = await launchAntigravityCommandGroup(
+      folder,
+      [cmdA],
+      openOk,
+      {
+        companionDeps,
+        getRequestsDir: () => fixture.requestsDir,
+        ackTimeoutMs: 50,
+        pollIntervalMs: 10
+      }
+    );
+    expect(blockedRetryRes.folderResult.status).toBe('pending');
+    expect(blockedRetryRes.commandResults[0].status).toBe('pending');
+    expect(fs.readdirSync(fixture.requestsDir)).toEqual(beforeFiles);
+    // Clean up claimed file from test 2
+    for (const f of fs.readdirSync(fixture.requestsDir)) {
+      if (f.startsWith('claimed-')) fs.unlinkSync(path.join(fixture.requestsDir, f));
+    }
+
+    // 4. Ack arriving right after the wait deadline -> processed truthfully instead of false timeout
+    let sleepCalls = 0;
+    const lateAckRes = await launchAntigravityCommandGroup(
+      folder,
+      [cmdA],
+      openOk,
+      {
+        companionDeps,
+        getRequestsDir: () => fixture.requestsDir,
+        ackTimeoutMs: 20,
+        pollIntervalMs: 10,
+        sleep: async () => {
+          sleepCalls += 1;
+          if (sleepCalls === 1) {
+            // Simulate ack landing right after the polling window expires
+            writeSimulatedExtensionAck(fixture.requestsDir, 'ok');
+            await new Promise((r) => setTimeout(r, 30));
+          }
+        }
+      }
+    );
+    expect(lateAckRes.commandResults[0].status).toBe('success');
+    expect(lateAckRes.commandResults[0].message).toMatch(/^Sent "npm run dev"/);
+
+    // 5. Retry while earlier unclaimed pending request exists -> cancels & removes old request so only new request runs
+    const oldReqPath = path.join(fixture.requestsDir, 'request-old-dup.json');
+    fs.writeFileSync(
+      oldReqPath,
+      JSON.stringify({
+        requestId: 'old-dup',
+        targetProjectFolder: fixture.projectDir,
+        commands: [{ id: cmdA.id, name: cmdA.label, cwd: cmdA.workingFolder, command: cmdA.command }],
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000
+      }),
+      'utf-8'
+    );
+    const dedupRes = await launchAntigravityCommandGroup(
+      folder,
+      [cmdA],
+      async () => {
+        expect(fs.existsSync(oldReqPath)).toBe(false);
+        expect(fs.existsSync(path.join(fixture.requestsDir, 'cancel-old-dup.json'))).toBe(true);
+        writeSimulatedExtensionAck(fixture.requestsDir, 'ok');
+        return openOk();
+      },
+      {
+        companionDeps,
+        getRequestsDir: () => fixture.requestsDir,
+        ackTimeoutMs: 500,
+        pollIntervalMs: 10
+      }
+    );
+    expect(dedupRes.commandResults[0].status).toBe('success');
+
+    // 6. Ack omits one command result -> omitted command MUST be error, never default to success
+    const missingEntryRes = await launchAntigravityCommandGroup(
+      folder,
+      [cmdA, cmdB],
+      async () => {
+        const reqFile = fs.readdirSync(fixture.requestsDir).find((f) => /^request-.*\.json$/i.test(f))!;
+        const req = JSON.parse(
+          fs.readFileSync(path.join(fixture.requestsDir, reqFile), 'utf-8')
+        ) as { requestId: string };
+        fs.unlinkSync(path.join(fixture.requestsDir, reqFile));
+        fs.writeFileSync(
+          path.join(fixture.requestsDir, `ack-${req.requestId}.json`),
+          JSON.stringify({
+            requestId: req.requestId,
+            status: 'ok',
+            isTrusted: true,
+            commandResults: [{ id: cmdA.id, name: cmdA.label, cwd: cmdA.workingFolder, status: 'ok' }]
+          }),
+          'utf-8'
+        );
+        return openOk();
+      },
+      {
+        companionDeps,
+        getRequestsDir: () => fixture.requestsDir,
+        ackTimeoutMs: 500,
+        pollIntervalMs: 10
+      }
+    );
+    expect(missingEntryRes.commandResults.find((r) => r.resourceId === cmdA.id)?.status).toBe('success');
+    const omittedB = missingEntryRes.commandResults.find((r) => r.resourceId === cmdB.id);
+    expect(omittedB?.status).toBe('error');
+    expect(omittedB?.message).toMatch(/omitted a result/i);
+
+    // 7. Unclaimed request timeout cancels cleanly and writes cancel-<id>.json
+    const unclaimedTimeoutRes = await launchAntigravityCommandGroup(
+      folder,
+      [cmdA],
+      openOk,
+      {
+        companionDeps,
+        getRequestsDir: () => fixture.requestsDir,
+        ackTimeoutMs: 25,
+        pollIntervalMs: 10
+      }
+    );
+    expect(unclaimedTimeoutRes.commandResults[0].status).toBe('error');
+    expect(unclaimedTimeoutRes.commandResults[0].message).toMatch(/cancelled before execution/i);
+    expect(fs.readdirSync(fixture.requestsDir).some((f) => /^request-.*\.json$/i.test(f))).toBe(false);
+    expect(fs.readdirSync(fixture.requestsDir).some((f) => /^cancel-.*\.json$/i.test(f))).toBe(true);
+
+    // 8. Real companion extension processPendingRequests: Workspace Trust pending -> grant -> runs once; expired & cancelled never execute
+    const createdTerminals: Array<{ name: string; cwd: string; sent: string[] }> = [];
+    const mockVscode = {
+      workspace: {
+        isTrusted: false,
+        workspaceFolders: [{ uri: { fsPath: fixture.projectDir } }]
+      },
+      window: {
+        createTerminal: ({ name, cwd }: { name: string; cwd: string }) => {
+          const entry = { name, cwd, sent: [] as string[] };
+          createdTerminals.push(entry);
+          return {
+            show: () => undefined,
+            sendText: (text: string) => {
+              entry.sent.push(text);
+            }
+          };
+        }
+      }
+    };
+
+    const originalLoad = (
+      Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
+    )._load;
+    (
+      Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
+    )._load = function (request: string, ...rest: unknown[]) {
+      if (request === 'vscode') {
+        return mockVscode;
+      }
+      return originalLoad.call(this, request, ...rest);
+    };
+
+    try {
+      const extPath = path.resolve(__dirname, '..', 'companion-extension', 'extension.js');
+      const requireFn = Module.createRequire(__filename);
+      delete requireFn.cache[extPath];
+      const ext = requireFn(extPath) as { processPendingRequests: (dir: string) => void };
+
+      // Expired request -> dropped, 0 terminals
+      fs.writeFileSync(
+        path.join(fixture.requestsDir, 'request-expired-1.json'),
+        JSON.stringify({
+          requestId: 'expired-1',
+          targetProjectFolder: fixture.projectDir,
+          commands: [{ id: 'c1', name: 'Expired', cwd: fixture.backendDir, command: 'echo bad' }],
+          createdAt: Date.now() - 10_000,
+          expiresAt: Date.now() - 1
+        }),
+        'utf-8'
+      );
+
+      // Cancelled request -> dropped, 0 terminals
+      fs.writeFileSync(
+        path.join(fixture.requestsDir, 'request-cancelled-1.json'),
+        JSON.stringify({
+          requestId: 'cancelled-1',
+          targetProjectFolder: fixture.projectDir,
+          commands: [{ id: 'c2', name: 'Cancelled', cwd: fixture.backendDir, command: 'echo bad' }],
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 60_000
+        }),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(fixture.requestsDir, 'cancel-cancelled-1.json'),
+        JSON.stringify({ requestId: 'cancelled-1' }),
+        'utf-8'
+      );
+
+      // Valid request while untrusted -> awaiting_workspace_trust ack, 0 terminals, request kept
+      fs.writeFileSync(
+        path.join(fixture.requestsDir, 'request-trust-flow.json'),
+        JSON.stringify({
+          requestId: 'trust-flow',
+          targetProjectFolder: fixture.projectDir,
+          commands: [{ id: 'c3', name: 'Trusted Run', cwd: fixture.backendDir, command: 'echo ok' }],
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 60_000
+        }),
+        'utf-8'
+      );
+
+      ext.processPendingRequests(fixture.requestsDir);
+      expect(createdTerminals).toHaveLength(0);
+      expect(fs.existsSync(path.join(fixture.requestsDir, 'request-expired-1.json'))).toBe(false);
+      expect(fs.existsSync(path.join(fixture.requestsDir, 'request-cancelled-1.json'))).toBe(false);
+      expect(fs.existsSync(path.join(fixture.requestsDir, 'request-trust-flow.json'))).toBe(true);
+      const trustAck = JSON.parse(
+        fs.readFileSync(path.join(fixture.requestsDir, 'ack-trust-flow.json'), 'utf-8')
+      ) as { status: string };
+      expect(trustAck.status).toBe('awaiting_workspace_trust');
+
+      // Now simulate user granting Workspace Trust -> executes once!
+      mockVscode.workspace.isTrusted = true;
+      ext.processPendingRequests(fixture.requestsDir);
+      expect(createdTerminals).toHaveLength(1);
+      expect(createdTerminals[0].name).toBe('Trusted Run');
+      expect(createdTerminals[0].cwd).toBe(fixture.backendDir);
+      expect(createdTerminals[0].sent).toEqual(['echo ok']);
+      const finalAck = JSON.parse(
+        fs.readFileSync(path.join(fixture.requestsDir, 'ack-trust-flow.json'), 'utf-8')
+      ) as { status: string };
+      expect(finalAck.status).toBe('ok');
+    } finally {
+      (
+        Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
+      )._load = originalLoad;
+    }
   });
 
   it('supports adding commands via folder picker, explicit Install/Uninstall companion UI, Open Selected dependency feedback, and omits Stop Services / Check Workspace', async () => {
@@ -464,7 +796,7 @@ describe('Phase 15 — Antigravity Integrated-Terminal Commands & Companion Exte
     const runner: ProcessRunner = {
       spawnDetached: vi.fn(async (req) => {
         if (req.command === fixture.fakeAgy.exePath) {
-          writeSimulatedExtensionAck(fixture.requestsDir, 'ok');
+          setTimeout(() => writeSimulatedExtensionAck(fixture.requestsDir, 'ok'), 120);
         }
       }),
       openWithShell: vi.fn(async () => undefined)
@@ -507,12 +839,20 @@ describe('Phase 15 — Antigravity Integrated-Terminal Commands & Companion Exte
     expect(within(cmdList).getByText('Backend')).toBeInTheDocument();
     expect(within(cmdList).getByText('npm run dev')).toBeInTheDocument();
 
-    // Open Selected on ONLY Backend (not checking Web Repo) -> shows required dependency note in Launch Results!
+    // Open Selected on ONLY Backend (not checking Web Repo) -> shows waiting banner, then required dependency note + precise Sent wording!
     await user.click(screen.getByLabelText('Select Backend for Open Selected'));
     await user.click(screen.getByRole('button', { name: 'Open Selected (1)' }));
 
+    expect(
+      await screen.findByText(/Waiting for Antigravity to start/i)
+    ).toBeInTheDocument();
+
     const resultsPanel = await screen.findByRole('status', { name: 'Launch Results' });
     expect(within(resultsPanel).getByText('2 opened')).toBeInTheDocument();
+    expect(within(resultsPanel).getByText('Sent')).toBeInTheDocument();
+    expect(
+      within(resultsPanel).getByText(/not its output, completion, or exit code/i)
+    ).toBeInTheDocument();
     expect(
       within(resultsPanel).getByText(
         /Opened automatically in a new Antigravity IDE window as a required dependency for selected terminal command\(s\): Backend/i

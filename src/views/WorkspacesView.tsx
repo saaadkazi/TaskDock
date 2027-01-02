@@ -219,6 +219,7 @@ export function WorkspacesView({
   const [selectedResourceIds, setSelectedResourceIds] = useState<Set<string>>(() => new Set());
   const [wordTemplateSelected, setWordTemplateSelected] = useState<boolean>(false);
   const [launchingMode, setLaunchingMode] = useState<'all' | 'selected' | null>(null);
+  const [waitingForAntigravity, setWaitingForAntigravity] = useState<boolean>(false);
   const [launchSummary, setLaunchSummary] = useState<WorkspaceLaunchSummary | null>(null);
 
   // Phase 14: Optional workspace-specific Desktop shortcut state
@@ -465,6 +466,7 @@ export function WorkspacesView({
     }
 
     setLaunchingMode('all');
+    setWaitingForAntigravity(antigravityCommands.length > 0);
     try {
       const result = await resolvedLaunchApi.launchWorkspace({
         workspaceId: selectedWorkspace.id,
@@ -485,6 +487,7 @@ export function WorkspacesView({
       );
     } finally {
       setLaunchingMode(null);
+      setWaitingForAntigravity(false);
     }
   };
 
@@ -498,7 +501,11 @@ export function WorkspacesView({
       return;
     }
 
+    const includesAntigravityCommand = activeSelectedResourceIds.some((id) =>
+      antigravityCommands.some((cmd) => cmd.id === id)
+    );
     setLaunchingMode('selected');
+    setWaitingForAntigravity(includesAntigravityCommand);
     try {
       const result = await resolvedLaunchApi.launchWorkspace({
         workspaceId: selectedWorkspace.id,
@@ -521,6 +528,7 @@ export function WorkspacesView({
       );
     } finally {
       setLaunchingMode(null);
+      setWaitingForAntigravity(false);
     }
   };
 
@@ -1508,7 +1516,22 @@ export function WorkspacesView({
                 </div>
               )}
 
-              {/* Launch Results stay directly beneath the sticky Launch Controls */}
+              {/* Launch Progress & Results stay directly beneath the sticky Launch Controls */}
+              {launchingMode !== null && waitingForAntigravity && (
+                <div className="launch-waiting-banner" role="status" aria-live="polite">
+                  <div className="notice-banner-content">
+                    <strong className="notice-banner-title">
+                      Waiting for Antigravity to start&hellip;
+                    </strong>
+                    <p className="notice-banner-text">
+                      Waiting up to 45 seconds for the companion extension to acknowledge your
+                      terminal command request. This waits for acknowledgement, not command
+                      completion.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {launchSummary && launchSummary.workspaceId === selectedWorkspace.id && (
                 <LaunchResultsPanel
                   summary={launchSummary}

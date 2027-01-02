@@ -18,6 +18,8 @@ const RESOURCE_TYPE_LABELS: Record<LaunchableResourceType, string> = {
 
 export function LaunchResultsPanel({ summary, onDismiss }: LaunchResultsPanelProps) {
   const modeLabel = summary.mode === 'all' ? 'Open All' : 'Open Selected';
+  const pendingCount =
+    summary.pendingCount ?? summary.results.filter((item) => item.status === 'pending').length;
   const hasFailures = summary.failedCount > 0;
 
   return (
@@ -34,6 +36,11 @@ export function LaunchResultsPanel({ summary, onDismiss }: LaunchResultsPanelPro
             <span className="status-pill status-pill-success">
               {summary.succeededCount} opened
             </span>
+            {pendingCount > 0 && (
+              <span className="status-pill status-pill-pending">
+                {pendingCount} pending
+              </span>
+            )}
             {summary.failedCount > 0 && (
               <span className="status-pill status-pill-notice">
                 {summary.failedCount} failed
@@ -83,26 +90,33 @@ export function LaunchResultsPanel({ summary, onDismiss }: LaunchResultsPanelPro
       <ul className="launch-result-list" aria-label="Launch result items">
         {summary.results.map((item) => {
           const isSuccess = item.status === 'success';
+          const isPending = item.status === 'pending';
+          const rowClass = isSuccess
+            ? 'launch-result-row launch-result-row-success'
+            : isPending
+              ? 'launch-result-row launch-result-row-pending'
+              : 'launch-result-row launch-result-row-notice';
+          const pillClass = isSuccess
+            ? 'status-pill status-pill-success'
+            : isPending
+              ? 'status-pill status-pill-pending'
+              : 'status-pill status-pill-notice';
+          const pillLabel = isSuccess
+            ? item.resourceType === 'antigravity_command'
+              ? 'Sent'
+              : 'Opened'
+            : isPending
+              ? 'Pending'
+              : 'Failed';
+
           return (
             <li
               key={`${item.resourceType}-${item.resourceId}`}
-              className={
-                isSuccess
-                  ? 'launch-result-row launch-result-row-success'
-                  : 'launch-result-row launch-result-row-notice'
-              }
+              className={rowClass}
             >
               <div className="launch-result-main">
                 <div className="resource-row-top">
-                  <span
-                    className={
-                      isSuccess
-                        ? 'status-pill status-pill-success'
-                        : 'status-pill status-pill-notice'
-                    }
-                  >
-                    {isSuccess ? 'Opened' : 'Failed'}
-                  </span>
+                  <span className={pillClass}>{pillLabel}</span>
                   <span className="meta-pill">{RESOURCE_TYPE_LABELS[item.resourceType]}</span>
                   <span className="launch-result-name">{item.displayName}</span>
                 </div>

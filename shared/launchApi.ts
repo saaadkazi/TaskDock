@@ -31,6 +31,7 @@ export interface WorkspaceLaunchSummary {
   mode: 'all' | 'selected';
   results: ResourceLaunchResult[];
   succeededCount: number;
+  pendingCount?: number;
   failedCount: number;
   createdWordDocument?: CreatedWordDocumentInfo;
 }

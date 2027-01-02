@@ -12,7 +12,7 @@ export interface ResourceLaunchResult {
   resourceType: LaunchableResourceType;
   displayName: string;
   target: string;
-  status: 'success' | 'error';
+  status: 'success' | 'pending' | 'error';
   message: string;
   /** Set when a fresh Word document is generated (Phase 10). */
   createdFileName?: string;

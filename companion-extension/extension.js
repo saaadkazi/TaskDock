@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
+const CANCEL_MARKER_RETENTION_MS = 5 * 60 * 1000;
+
 function resolveRequestsDir() {
   const localAppData =
     process.env.LOCALAPPDATA && process.env.LOCALAPPDATA.trim().length > 0
@@ -22,6 +24,45 @@ function getWorkspaceFolderPaths() {
   return folders.map((folder) => folder.uri.fsPath);
 }
 
+function isRequestCancelled(requestsDir, requestId) {
+  return fs.existsSync(path.join(requestsDir, `cancel-${requestId}.json`));
+}
+
+function isRequestExpired(req, now) {
+  return typeof req.expiresAt === 'number' && now > req.expiresAt;
+}
+
+function cleanupFileBestEffort(filePath) {
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch {
+    // Already removed
+  }
+}
+
+function pruneStaleCancelMarkers(requestsDir, now) {
+  let files;
+  try {
+    files = fs.readdirSync(requestsDir).filter((file) => /^cancel-.*\.json$/i.test(file));
+  } catch {
+    return;
+  }
+
+  for (const file of files) {
+    const filePath = path.join(requestsDir, file);
+    try {
+      const stat = fs.statSync(filePath);
+      if (now - stat.mtimeMs > CANCEL_MARKER_RETENTION_MS) {
+        cleanupFileBestEffort(filePath);
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+}
+
 function writeAckAtomic(requestsDir, requestId, payload) {
   const ackPath = path.join(requestsDir, `ack-${requestId}.json`);
   const tmpPath = `${ackPath}.tmp.${process.pid}.${Date.now()}`;
@@ -30,13 +71,7 @@ function writeAckAtomic(requestsDir, requestId, payload) {
     fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
     fs.renameSync(tmpPath, ackPath);
   } catch {
-    try {
-      if (fs.existsSync(tmpPath)) {
-        fs.unlinkSync(tmpPath);
-      }
-    } catch {
-      // Best-effort cleanup
-    }
+    cleanupFileBestEffort(tmpPath);
   }
 }
 
@@ -50,6 +85,9 @@ function processPendingRequests(requestsDir) {
     return;
   }
 
+  const now = Date.now();
+  pruneStaleCancelMarkers(requestsDir, now);
+
   let files;
   try {
     files = fs.readdirSync(requestsDir).filter((file) => /^request-.*\.json$/i.test(file));
@@ -58,7 +96,6 @@ function processPendingRequests(requestsDir) {
   }
 
   const normalizedOpen = new Set(openFolders.map(normalizeWinPath));
-  const now = Date.now();
 
   for (const file of files) {
     const reqPath = path.join(requestsDir, file);
@@ -73,13 +110,10 @@ function processPendingRequests(requestsDir) {
       continue;
     }
 
-    // Drop expired requests safely without executing stale commands
-    if (typeof req.expiresAt === 'number' && now > req.expiresAt) {
-      try {
-        fs.unlinkSync(reqPath);
-      } catch {
-        // Already removed
-      }
+    // Drop expired or cancelled requests safely without executing stale commands
+    if (isRequestExpired(req, Date.now()) || isRequestCancelled(requestsDir, req.requestId)) {
+      cleanupFileBestEffort(reqPath);
+      cleanupFileBestEffort(path.join(requestsDir, `ack-${req.requestId}.json`));
       continue;
     }
 
@@ -112,11 +146,42 @@ function processPendingRequests(requestsDir) {
 
     const commandResults = [];
     try {
+      // Re-check cancellation and expiry right after claim to close the TOCTOU window
+      if (isRequestExpired(req, Date.now()) || isRequestCancelled(requestsDir, req.requestId)) {
+        cleanupFileBestEffort(claimedPath);
+        cleanupFileBestEffort(path.join(requestsDir, `ack-${req.requestId}.json`));
+        continue;
+      }
+
       const commands = Array.isArray(req.commands) ? req.commands : [];
       for (const item of commands) {
         if (!item || typeof item.command !== 'string' || typeof item.cwd !== 'string') {
+          if (item && typeof item.id === 'string') {
+            commandResults.push({
+              id: item.id,
+              name: typeof item.name === 'string' ? item.name : 'TaskDock Terminal',
+              cwd: typeof item.cwd === 'string' ? item.cwd : '',
+              status: 'error',
+              error: 'Command payload was missing required command text or working folder.'
+            });
+          }
           continue;
         }
+
+        if (isRequestExpired(req, Date.now()) || isRequestCancelled(requestsDir, req.requestId)) {
+          commandResults.push({
+            id: item.id,
+            name:
+              typeof item.name === 'string' && item.name.trim().length > 0
+                ? item.name.trim()
+                : 'TaskDock Terminal',
+            cwd: item.cwd,
+            status: 'error',
+            error: 'Request expired or was cancelled before this command was sent.'
+          });
+          continue;
+        }
+
         const termName =
           typeof item.name === 'string' && item.name.trim().length > 0
             ? item.name.trim()
@@ -164,13 +229,7 @@ function processPendingRequests(requestsDir) {
         timestamp: new Date().toISOString()
       });
     } finally {
-      try {
-        if (fs.existsSync(claimedPath)) {
-          fs.unlinkSync(claimedPath);
-        }
-      } catch {
-        // Best-effort cleanup
-      }
+      cleanupFileBestEffort(claimedPath);
     }
   }
 }
@@ -229,4 +288,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, processPendingRequests };

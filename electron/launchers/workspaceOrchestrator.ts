@@ -309,7 +309,8 @@ export async function launchWorkspace(
   }
 
   const succeededCount = orderedResults.filter((item) => item.status === 'success').length;
-  const failedCount = orderedResults.length - succeededCount;
+  const pendingCount = orderedResults.filter((item) => item.status === 'pending').length;
+  const failedCount = orderedResults.filter((item) => item.status === 'error').length;
 
   return {
     ok: true,
@@ -319,6 +320,7 @@ export async function launchWorkspace(
       mode: request.mode,
       results: orderedResults,
       succeededCount,
+      pendingCount,
       failedCount,
       ...(createdWordDocument ? { createdWordDocument } : {})
     }
